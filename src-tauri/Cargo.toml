@@ -44,7 +44,7 @@ oauth2 = "4"
 # Encryption
 aes-gcm = "0.10"
 argon2 = "0.5"
-sha2 = "0.10"
+sha2 = "0.11"
 hmac = "0.12"
 rand = "0.8"
 zeroize = { version = "1", features = ["derive"] }
