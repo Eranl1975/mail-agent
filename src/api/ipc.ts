@@ -1,0 +1,91 @@
+/// Typed wrappers around Tauri invoke().
+/// The frontend ONLY communicates with the Rust core through these functions.
+/// No direct filesystem, network, or secret access from the renderer.
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  Account,
+  AddAccountRequest,
+  AddAccountResponse,
+  ApproveSendRequest,
+  AppSettings,
+  DraftResponse,
+  GenerateDraftRequest,
+  Message,
+  ListMessagesRequest,
+  SyncStatus,
+  TranscriptResponse,
+} from "@/types";
+
+// ── Accounts ──────────────────────────────────────────────────────────────────
+
+export const addAccount = (req: AddAccountRequest): Promise<AddAccountResponse> =>
+  invoke("add_account", { req });
+
+export const listAccounts = (): Promise<Account[]> =>
+  invoke("list_accounts");
+
+export const removeAccount = (accountId: string): Promise<void> =>
+  invoke("remove_account", { accountId });
+
+// ── Messages ──────────────────────────────────────────────────────────────────
+
+export const listMessages = (req: ListMessagesRequest): Promise<Message[]> =>
+  invoke("list_messages", { req });
+
+export const getMessage = (messageId: string): Promise<Message | null> =>
+  invoke("get_message", { messageId });
+
+export const moveMessage = (
+  accountId: string,
+  messageId: string,
+  targetFolder: string,
+  userApproved: boolean
+): Promise<void> =>
+  invoke("move_message", { accountId, messageId, targetFolder, userApproved });
+
+// ── Sync ──────────────────────────────────────────────────────────────────────
+
+export const startSync = (accountId: string): Promise<void> =>
+  invoke("start_sync", { accountId });
+
+export const syncStatus = (accountId: string): Promise<SyncStatus> =>
+  invoke("sync_status", { accountId });
+
+// ── Voice ─────────────────────────────────────────────────────────────────────
+
+export const startRecording = (): Promise<void> =>
+  invoke("start_recording");
+
+export const stopRecording = (): Promise<TranscriptResponse> =>
+  invoke("stop_recording");
+
+export const generateDraft = (req: GenerateDraftRequest): Promise<DraftResponse> =>
+  invoke("generate_draft", { req });
+
+export const approveAndSend = (req: ApproveSendRequest): Promise<string> =>
+  invoke("approve_and_send", { req });
+
+// ── Export ────────────────────────────────────────────────────────────────────
+
+export const exportMessages = (params: {
+  accountId?: string;
+  folder?: string;
+  outputPath: string;
+  encrypt: boolean;
+}): Promise<string> =>
+  invoke("export_messages", {
+    req: {
+      account_id: params.accountId,
+      folder: params.folder,
+      output_path: params.outputPath,
+      encrypt: params.encrypt,
+    },
+  });
+
+// ── Settings ──────────────────────────────────────────────────────────────────
+
+export const getSettings = (): Promise<AppSettings> =>
+  invoke("get_settings");
+
+export const updateSetting = (key: string, value: unknown): Promise<void> =>
+  invoke("update_setting", { key, value });

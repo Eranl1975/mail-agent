@@ -1,0 +1,47 @@
+# Environment / secrets — NEVER commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+
+# Build outputs
+dist/
+target/
+node_modules/
+.tauri/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/settings.json
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
+npm-debug.log*
+
+# Tauri
+src-tauri/target/
+src-tauri/WixTools/
+
+# Test / coverage
+coverage/
+*.lcov
+
+# SBOM (generated at release time, not committed)
+sbom.*.json
+
+# Local DB / audit files (user data, not code)
+*.db
+*.db-shm
+*.db-wal
+audit.jsonl

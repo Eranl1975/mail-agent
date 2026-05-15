@@ -1,0 +1,16 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "default",
+  "description": "Minimal capability set — only what the renderer needs",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "shell:allow-open",
+    "mail-agent:allow-accounts",
+    "mail-agent:allow-messages",
+    "mail-agent:allow-sync",
+    "mail-agent:allow-voice",
+    "mail-agent:allow-export",
+    "mail-agent:allow-settings"
+  ]
+}

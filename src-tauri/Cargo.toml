@@ -1,0 +1,98 @@
+[package]
+name = "mail-agent"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Secure Desktop Email Agent — local-first, no telemetry"
+license = "AGPL-3.0"
+
+[lib]
+name = "mail_agent_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "mail-agent"
+path = "src/main.rs"
+
+# ──────────────────────────────────────────────
+# Dependencies
+# ──────────────────────────────────────────────
+[dependencies]
+# Tauri
+tauri = { version = "2", features = ["tray-icon", "devtools"] }
+tauri-plugin-shell = "2"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Database (SQLite + SQLCipher)
+rusqlite = { version = "0.31", features = ["bundled-sqlcipher"] }
+
+# OS credential store (keychain / secret service / DPAPI)
+keyring = "3"
+
+# HTTP (rustls only — no native TLS, no OpenSSL)
+reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], default-features = false }
+
+# OAuth2 PKCE
+oauth2 = "4"
+
+# Encryption
+aes-gcm = "0.10"
+argon2 = "0.5"
+sha2 = "0.10"
+hmac = "0.12"
+rand = "0.8"
+zeroize = { version = "1", features = ["derive"] }
+
+# Identifiers & time
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+# URLs
+url = "2"
+
+# Encoding
+base64 = "0.22"
+hex = "0.4"
+
+# Error handling
+thiserror = "2"
+anyhow = "1"
+
+# Logging / tracing
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Path canonicalization / traversal prevention
+dunce = "1"
+async-trait = "0.1"
+regex = { version = "1", default-features = false, features = ["std"] }
+
+# Optional: local ASR via whisper.cpp bindings
+# whisper-rs = { version = "0.12", optional = true }
+
+[features]
+default = ["tauri/custom-protocol"]
+# Enable local Whisper ASR
+# whisper = ["whisper-rs"]
+
+# ──────────────────────────────────────────────
+# Release profile — size + security
+# ──────────────────────────────────────────────
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+strip = true
+opt-level = "z"
+
+[profile.dev]
+incremental = true

@@ -1,0 +1,11 @@
+# Normalize line endings
+* text=auto eol=lf
+
+# Force binary treatment
+*.png binary
+*.jpg binary
+*.ico binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
