@@ -30,7 +30,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 
 # Database (SQLite + SQLCipher)
-rusqlite = { version = "0.31", features = ["bundled-sqlcipher"] }
+rusqlite = { version = "0.39", features = ["bundled-sqlcipher"] }
 
 # OS credential store (keychain / secret service / DPAPI)
 keyring = "3"
