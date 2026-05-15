@@ -36,7 +36,7 @@ rusqlite = { version = "0.31", features = ["bundled-sqlcipher"] }
 keyring = "3"
 
 # HTTP (rustls only — no native TLS, no OpenSSL)
-reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], default-features = false }
+reqwest = { version = "0.13", features = ["json", "rustls-tls", "stream"], default-features = false }
 
 # OAuth2 PKCE
 oauth2 = "4"
