@@ -75,6 +75,34 @@ impl Database {
         )?;
         Ok(())
     }
+
+    // ── Settings helpers ──────────────────────────────────────────────────────
+
+    pub fn get_setting(&self, key: &str) -> Option<String> {
+        self.conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|v| {
+                // Values are JSON-encoded; unwrap JSON string or return raw
+                serde_json::from_str::<String>(&v).ok().or(Some(v))
+            })
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> AppResult<()> {
+        let json_value = serde_json::to_string(value)
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        self.conn.execute(
+            "INSERT INTO settings(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+            params![key, json_value],
+        )?;
+        Ok(())
+    }
 }
 
 fn row_to_account(row: &rusqlite::Row) -> rusqlite::Result<Account> {

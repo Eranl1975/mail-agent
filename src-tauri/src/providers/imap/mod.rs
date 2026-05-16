@@ -1,3 +1,3 @@
 pub mod client;
 
-pub use client::ImapProvider;
+pub use client::{ImapConfig, ImapProvider};

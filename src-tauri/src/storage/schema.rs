@@ -133,6 +133,8 @@ CREATE TABLE IF NOT EXISTS settings (
 
 -- Default settings
 INSERT OR IGNORE INTO settings(key, value) VALUES
+    ('gmail_oauth_client_id', '""'),
+    ('microsoft_oauth_client_id', '""'),
     ('telemetry_enabled', 'false'),
     ('cloud_ai_enabled', 'false'),
     ('cloud_asr_enabled', 'false'),

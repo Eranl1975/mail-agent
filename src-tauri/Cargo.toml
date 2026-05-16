@@ -73,6 +73,24 @@ dunce = "1"
 async-trait = "0.1"
 regex = { version = "1", default-features = false, features = ["std"] }
 
+# System browser opener (for OAuth PKCE flow)
+open = "5"
+
+# IMAP (async, tokio-compatible)
+async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
+
+# SMTP
+lettre = { version = "0.11", features = ["tokio1-rustls-tls", "smtp-transport", "builder"], default-features = false }
+
+# TLS for raw TCP streams (IMAP)
+tokio-rustls = "0.26"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+webpki-roots = "0.26"
+urlencoding = "2"
+
+# Async stream utilities (needed for async-imap stream consumption)
+futures = "0.3"
+
 # Optional: local ASR via whisper.cpp bindings
 # whisper-rs = { version = "0.12", optional = true }
 
