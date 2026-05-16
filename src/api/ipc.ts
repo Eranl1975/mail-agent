@@ -72,6 +72,7 @@ export const exportMessages = (params: {
   folder?: string;
   outputPath: string;
   encrypt: boolean;
+  exportPassword?: string;
 }): Promise<string> =>
   invoke("export_messages", {
     req: {
@@ -79,6 +80,7 @@ export const exportMessages = (params: {
       folder: params.folder,
       output_path: params.outputPath,
       encrypt: params.encrypt,
+      export_password: params.exportPassword,
     },
   });
 

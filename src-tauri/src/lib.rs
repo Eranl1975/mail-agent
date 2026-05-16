@@ -18,6 +18,36 @@ use commands::{accounts, export, messages, settings, sync, voice as voice_cmd};
 use secrets::SecretStore;
 use storage::db::Database;
 
+/// Returns true if the current local time falls within the configured quiet hours.
+fn in_quiet_hours(db: &storage::db::Database) -> bool {
+    let enabled = db
+        .get_setting("quiet_hours_enabled")
+        .and_then(|s| s.parse::<bool>().ok())
+        .unwrap_or(false);
+    if !enabled {
+        return false;
+    }
+    let start_str = db.get_setting("quiet_hours_start").unwrap_or_default();
+    let end_str = db.get_setting("quiet_hours_end").unwrap_or_default();
+
+    let parse_hhmm = |s: &str| -> Option<u32> {
+        let mut p = s.splitn(2, ':');
+        let h: u32 = p.next()?.parse().ok()?;
+        let m: u32 = p.next()?.parse().ok()?;
+        Some(h * 60 + m)
+    };
+    let now = {
+        use chrono::Timelike;
+        let t = chrono::Local::now();
+        t.hour() * 60 + t.minute()
+    };
+    match (parse_hhmm(&start_str), parse_hhmm(&end_str)) {
+        (Some(s), Some(e)) if s <= e => now >= s && now < e,
+        (Some(s), Some(e)) => now >= s || now < e, // wraps midnight
+        _ => false,
+    }
+}
+
 /// Build and configure the Tauri application.
 pub fn run() {
     // Structured logging — to stderr only, no network, no telemetry
@@ -62,7 +92,45 @@ pub fn run() {
             let audit_logger = AuditLogger::new(app_dir.join("audit.jsonl"), &hmac_key_bytes);
             app.manage(audit_logger);
 
-            // TODO(P0): Schedule background sync tasks
+            // ── Background sync scheduler ─────────────────────────────────
+            let scheduler_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let interval_secs = scheduler_handle
+                        .state::<Database>()
+                        .get_setting("sync_interval_seconds")
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .unwrap_or(300)
+                        .max(60); // enforce minimum 60 s
+
+                    tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+
+                    if in_quiet_hours(&*scheduler_handle.state::<Database>()) {
+                        continue;
+                    }
+
+                    let account_ids: Vec<String> = scheduler_handle
+                        .state::<Database>()
+                        .list_accounts()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|a| a.enabled)
+                        .map(|a| a.id)
+                        .collect();
+
+                    for account_id in account_ids {
+                        let db = scheduler_handle.state::<Database>();
+                        let audit = scheduler_handle.state::<AuditLogger>();
+                        let _ = crate::commands::sync::run_sync(
+                            &account_id,
+                            &*db,
+                            &scheduler_handle,
+                            &*audit,
+                        )
+                        .await;
+                    }
+                }
+            });
 
             Ok(())
         })

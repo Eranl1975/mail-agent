@@ -12,15 +12,15 @@ use crate::storage::{
     messages::NewMessage,
 };
 
-#[tauri::command]
-pub async fn start_sync(
-    account_id: String,
-    db: State<'_, Database>,
-    app_handle: tauri::AppHandle,
-    audit: tauri::State<'_, crate::audit::logger::AuditLogger>,
+/// Core sync logic — called by both the IPC command and the background scheduler.
+pub async fn run_sync(
+    account_id: &str,
+    db: &Database,
+    app_handle: &tauri::AppHandle,
+    audit: &crate::audit::logger::AuditLogger,
 ) -> Result<(), String> {
     let account = db
-        .get_account(&account_id)
+        .get_account(account_id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("account {account_id} not found"))?;
 
@@ -40,7 +40,7 @@ pub async fn start_sync(
                 .unwrap_or_default();
             let provider = GmailProvider::new(client_id);
             provider
-                .sync_delta(&account_id, cursor)
+                .sync_delta(account_id, cursor)
                 .await
                 .map_err(|e| e.to_string())?
         }
@@ -50,7 +50,7 @@ pub async fn start_sync(
                 .unwrap_or_default();
             let provider = MicrosoftProvider::new(client_id);
             provider
-                .sync_delta(&account_id, cursor)
+                .sync_delta(account_id, cursor)
                 .await
                 .map_err(|e| e.to_string())?
         }
@@ -62,7 +62,7 @@ pub async fn start_sync(
                 .map_err(|e| format!("invalid IMAP config: {e}"))?;
             let provider = ImapProvider::with_config(config);
             provider
-                .sync_delta(&account_id, cursor)
+                .sync_delta(account_id, cursor)
                 .await
                 .map_err(|e| e.to_string())?
         }
@@ -72,7 +72,7 @@ pub async fn start_sync(
     // Upsert added messages into local DB
     for envelope in &delta.added {
         let msg = NewMessage {
-            account_id: account_id.clone(),
+            account_id: account_id.to_owned(),
             provider: account.provider.clone(),
             provider_msg_id: envelope.provider_msg_id.clone(),
             conversation_id: envelope.conversation_id.clone(),
@@ -90,7 +90,7 @@ pub async fn start_sync(
 
     // Soft-delete messages that disappeared on the server
     for provider_msg_id in &delta.removed {
-        let _ = db.soft_delete_message(&account_id, provider_msg_id);
+        let _ = db.soft_delete_message(account_id, provider_msg_id);
     }
 
     // Desktop notification when new messages arrived
@@ -112,14 +112,14 @@ pub async fn start_sync(
     // Persist updated cursor
     if let Some(next_cursor) = &delta.next_cursor {
         let sync_state = serde_json::json!({ "cursor": next_cursor });
-        db.update_sync_state(&account_id, &sync_state)
+        db.update_sync_state(account_id, &sync_state)
             .map_err(|e| e.to_string())?;
     }
 
     {
         use crate::audit::logger::{ActorType, AuditEvent, EventResult};
         let mut ev = AuditEvent::new("sync_completed", ActorType::System, EventResult::Success);
-        ev.account_id = Some(account_id.clone());
+        ev.account_id = Some(account_id.to_owned());
         ev.reason_code = Some(format!(
             "{} added, {} removed",
             delta.added.len(),
@@ -129,6 +129,16 @@ pub async fn start_sync(
     }
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn start_sync(
+    account_id: String,
+    db: State<'_, Database>,
+    app_handle: tauri::AppHandle,
+    audit: tauri::State<'_, crate::audit::logger::AuditLogger>,
+) -> Result<(), String> {
+    run_sync(&account_id, &*db, &app_handle, &*audit).await
 }
 
 #[tauri::command]
