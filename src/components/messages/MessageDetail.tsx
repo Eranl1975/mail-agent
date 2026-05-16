@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMessagesStore } from "@/store/messages";
-import { moveMessage } from "@/api/ipc";
+import { moveMessage, fetchMessageBody } from "@/api/ipc";
+import type { MessageBodyResponse } from "@/types";
 
 const COMMON_FOLDERS = ["INBOX", "Sent", "Drafts", "Archive", "Spam", "Trash"];
 
@@ -9,6 +10,22 @@ export function MessageDetail() {
   const [targetFolder, setTargetFolder] = useState("Archive");
   const [moving, setMoving] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
+  const [body, setBody] = useState<{
+    loading: boolean;
+    data?: MessageBodyResponse;
+    error?: string;
+  }>({ loading: false });
+
+  useEffect(() => {
+    if (!selected || !currentAccountId) {
+      setBody({ loading: false });
+      return;
+    }
+    setBody({ loading: true });
+    fetchMessageBody(currentAccountId, selected.id)
+      .then((data) => setBody({ loading: false, data }))
+      .catch((e) => setBody({ loading: false, error: String(e) }));
+  }, [selected?.id, currentAccountId]);
 
   if (!selected) {
     return (
@@ -66,15 +83,34 @@ export function MessageDetail() {
         </tbody>
       </table>
 
-      {/* Body — rendered from local .eml via asset protocol, sandboxed */}
-      {selected.eml_path ? (
+      {/* Body — parsed MIME, rendered via sandboxed srcdoc iframe */}
+      {body.loading && (
+        <div style={{ padding: "1rem", color: "#888", fontSize: "0.9rem" }}>Loading…</div>
+      )}
+      {!body.loading && body.data?.html && (
         <iframe
-          src={`asset://localhost${selected.eml_path}`}
+          srcdoc={body.data.html}
           sandbox=""
           style={{ border: "1px solid #e0e0e0", borderRadius: 4, width: "100%", height: 500 }}
           title="Message body"
         />
-      ) : (
+      )}
+      {!body.loading && !body.data?.html && body.data?.text && (
+        <pre
+          style={{
+            border: "1px solid #e0e0e0",
+            borderRadius: 4,
+            padding: "1rem",
+            background: "#fafafa",
+            fontSize: "0.85rem",
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+          }}
+        >
+          {body.data.text}
+        </pre>
+      )}
+      {!body.loading && !body.data && !body.error && (
         <div
           style={{
             border: "1px solid #e0e0e0",
@@ -85,7 +121,12 @@ export function MessageDetail() {
             fontSize: "0.9rem",
           }}
         >
-          Message body not yet downloaded.
+          Select a message to load its body.
+        </div>
+      )}
+      {body.error && (
+        <div style={{ color: "red", fontSize: "0.85rem", padding: "0.5rem 0" }}>
+          Error loading body: {body.error}
         </div>
       )}
 

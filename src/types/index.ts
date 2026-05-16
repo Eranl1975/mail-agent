@@ -75,6 +75,13 @@ export interface Attachment {
   downloaded: boolean;
 }
 
+export interface MessageBodyResponse {
+  message_id: string;
+  text?: string | null;
+  html?: string | null;
+  has_attachments: boolean;
+}
+
 // ── Voice / Draft ─────────────────────────────────────────────────────────────
 
 export interface TranscriptResponse {

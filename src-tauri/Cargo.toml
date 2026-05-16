@@ -60,6 +60,7 @@ url = "2"
 # Encoding
 base64 = "0.22"
 hex = "0.4"
+mailparse = "0.15"
 
 # Error handling
 thiserror = "2"

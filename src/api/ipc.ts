@@ -12,6 +12,7 @@ import type {
   GenerateDraftRequest,
   Message,
   ListMessagesRequest,
+  MessageBodyResponse,
   SyncStatus,
   TranscriptResponse,
 } from "@/types";
@@ -34,6 +35,12 @@ export const listMessages = (req: ListMessagesRequest): Promise<Message[]> =>
 
 export const getMessage = (messageId: string): Promise<Message | null> =>
   invoke("get_message", { messageId });
+
+export const fetchMessageBody = (
+  accountId: string,
+  messageId: string,
+): Promise<MessageBodyResponse> =>
+  invoke("fetch_message_body", { accountId, messageId });
 
 export const moveMessage = (
   accountId: string,

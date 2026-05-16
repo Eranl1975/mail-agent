@@ -144,6 +144,7 @@ pub fn run() {
             messages::list_messages,
             messages::get_message,
             messages::move_message,
+            messages::fetch_message_body,
             // Sync
             sync::start_sync,
             sync::sync_status,
