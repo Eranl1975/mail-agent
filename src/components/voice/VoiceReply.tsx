@@ -63,6 +63,7 @@ export function VoiceReply({ inReplyToMessageId, onClose }: Props) {
     try {
       await approveAndSend({
         draft_id: draft.draft_id,
+        account_id: draft.account_id,
         final_from: draft.from,
         final_to: draft.to,
         final_cc: [],

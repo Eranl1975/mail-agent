@@ -86,6 +86,7 @@ export interface TranscriptResponse {
 
 export interface DraftResponse {
   draft_id: string;
+  account_id: string;
   from: string;
   to: string[];
   subject: string;
@@ -101,6 +102,7 @@ export interface GenerateDraftRequest {
 
 export interface ApproveSendRequest {
   draft_id: string;
+  account_id: string;
   final_from: string;
   final_to: string[];
   final_cc: string[];

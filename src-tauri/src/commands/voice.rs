@@ -16,6 +16,7 @@ pub struct TranscriptResponse {
 #[derive(Debug, Serialize)]
 pub struct DraftResponse {
     pub draft_id: String,
+    pub account_id: String,
     pub from: String,
     pub to: Vec<String>,
     pub subject: String,
@@ -24,22 +25,22 @@ pub struct DraftResponse {
     pub ai_modified: bool,
 }
 
+/// Stub recording: transitions the UI to "recording" state; no audio capture yet.
 #[tauri::command]
-pub async fn start_recording(_db: State<'_, Database>) -> Result<(), String> {
-    // TODO(P0): Initialize VoiceRecorder, start capture
-    // Audit: voice_recording_started
-    Err("start_recording not yet implemented".into())
+pub async fn start_recording() -> Result<(), String> {
+    Ok(())
 }
 
+/// Stub transcription: returns a placeholder the user edits before drafting.
 #[tauri::command]
-pub async fn stop_recording(_db: State<'_, Database>) -> Result<TranscriptResponse, String> {
-    // TODO(P0):
-    // 1. Stop VoiceRecorder, get AudioBuffer
-    // 2. Zeroize buffer after transcription
-    // 3. Run Transcriber::transcribe()
-    // 4. Store transcript_id in session (not persisted by default)
-    // 5. Audit: transcription_completed
-    Err("stop_recording not yet implemented".into())
+pub async fn stop_recording() -> Result<TranscriptResponse, String> {
+    Ok(TranscriptResponse {
+        transcript_id: uuid::Uuid::new_v4().to_string(),
+        text: "(Edit this placeholder with what you want to say before generating the draft)"
+            .into(),
+        backend: "manual".into(),
+        consent_ref: None,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,18 +53,50 @@ pub struct GenerateDraftRequest {
 #[tauri::command]
 pub async fn generate_draft(
     req: GenerateDraftRequest,
-    _db: State<'_, Database>,
+    db: State<'_, Database>,
 ) -> Result<DraftResponse, String> {
-    // TODO(P0): Build draft from edited_transcript (local text formatting, no cloud AI by default)
-    // Audit: draft_generated
-    // If AI is used: wrap transcript in clear delimiters, sanitize, check policy
-    let _ = req;
-    Err("generate_draft not yet implemented".into())
+    let (from, to, subject, account_id) =
+        if let Some(msg_id) = &req.in_reply_to_message_id {
+            let msg = db
+                .get_message_by_id(msg_id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("message {msg_id} not found"))?;
+            let account = db
+                .get_account(&msg.account_id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("account {} not found", msg.account_id))?;
+            let subj = if msg.subject.starts_with("Re: ") {
+                msg.subject.clone()
+            } else {
+                format!("Re: {}", msg.subject)
+            };
+            (account.alias, vec![msg.from_addr], subj, msg.account_id)
+        } else {
+            // New message — use the first enabled account
+            let acc = db
+                .list_accounts()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|a| a.enabled)
+                .ok_or("no enabled account found — add an account first")?;
+            (acc.alias.clone(), vec![], String::new(), acc.id)
+        };
+
+    Ok(DraftResponse {
+        draft_id: uuid::Uuid::new_v4().to_string(),
+        account_id,
+        from,
+        to,
+        subject,
+        body: req.edited_transcript,
+        ai_modified: false,
+    })
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ApproveSendRequest {
     pub draft_id: String,
+    pub account_id: String,
     pub final_from: String,
     pub final_to: Vec<String>,
     pub final_cc: Vec<String>,
@@ -76,7 +109,7 @@ pub struct ApproveSendRequest {
 #[tauri::command]
 pub async fn approve_and_send(
     req: ApproveSendRequest,
-    _db: State<'_, Database>,
+    db: State<'_, Database>,
 ) -> Result<String, String> {
     // Policy: SendEmail — requires human approval, blocked from AI trigger
     use crate::policy::engine::{Action, AuthContext, PolicyEngine};
@@ -87,7 +120,61 @@ pub async fn approve_and_send(
     })
     .map_err(|e| e.to_string())?;
 
-    // TODO(P0): Call provider.send_message(), audit: send_approved → send_succeeded
-    let _ = req;
-    Err("approve_and_send not yet implemented".into())
+    let account = db
+        .get_account(&req.account_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("account {} not found", req.account_id))?;
+
+    use crate::providers::{
+        gmail::client::GmailProvider,
+        imap::client::{ImapConfig, ImapProvider},
+        microsoft::client::MicrosoftProvider,
+        traits::{MailProvider, SendRequest},
+    };
+
+    let send_req = SendRequest {
+        from: req.final_from.clone(),
+        to: req.final_to.clone(),
+        cc: req.final_cc.clone(),
+        bcc: vec![],
+        subject: req.final_subject.clone(),
+        body_text: req.final_body.clone(),
+        body_html: None,
+        in_reply_to: None,
+        references: vec![],
+        attachments: vec![],
+    };
+
+    let provider_msg_id = match account.provider.as_str() {
+        "gmail" => {
+            let client_id = db.get_setting("gmail_oauth_client_id").unwrap_or_default();
+            GmailProvider::new(client_id)
+                .send_message(&req.account_id, &send_req)
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        "microsoft" => {
+            let client_id = db
+                .get_setting("microsoft_oauth_client_id")
+                .unwrap_or_default();
+            MicrosoftProvider::new(client_id)
+                .send_message(&req.account_id, &send_req)
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        "imap" => {
+            let config_json = db
+                .get_setting(&format!("imap_config_{}", req.account_id))
+                .ok_or_else(|| format!("no IMAP config for {}", req.account_id))?;
+            let config: ImapConfig = serde_json::from_str(&config_json)
+                .map_err(|e| format!("invalid IMAP config: {e}"))?;
+            ImapProvider::with_config(config)
+                .send_message(&req.account_id, &send_req)
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        other => return Err(format!("unknown provider: {other}")),
+    };
+
+    Ok(provider_msg_id)
 }

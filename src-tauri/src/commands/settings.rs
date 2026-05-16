@@ -3,16 +3,47 @@ use tauri::State;
 
 use crate::storage::db::Database;
 
+const SETTINGS_ALLOWLIST: &[&str] = &[
+    "telemetry_enabled",
+    "cloud_ai_enabled",
+    "cloud_asr_enabled",
+    "quiet_hours_enabled",
+    "quiet_hours_start",
+    "quiet_hours_end",
+    "notification_badge",
+    "notification_desktop",
+    "default_taxonomy",
+    "sync_interval_seconds",
+];
+
+/// These settings require a proper recorded consent — block enabling via simple toggle.
+const CONSENT_GATED: &[&str] = &["cloud_ai_enabled", "cloud_asr_enabled"];
+
 #[tauri::command]
 pub async fn get_settings(db: State<'_, Database>) -> Result<serde_json::Value, String> {
-    // TODO(P0): Query all rows from settings table, return as JSON object
-    let _ = db;
+    let get_bool = |k: &str| -> bool {
+        db.get_setting(k)
+            .and_then(|s| s.parse::<bool>().ok())
+            .unwrap_or(false)
+    };
+    let get_str = |k: &str| -> String { db.get_setting(k).unwrap_or_default() };
+    let get_i64 = |k: &str| -> i64 {
+        db.get_setting(k)
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0)
+    };
+
     Ok(serde_json::json!({
-        "telemetry_enabled": false,
-        "cloud_ai_enabled": false,
-        "cloud_asr_enabled": false,
-        "notification_desktop": true,
-        "sync_interval_seconds": 300
+        "telemetry_enabled":     get_bool("telemetry_enabled"),
+        "cloud_ai_enabled":      get_bool("cloud_ai_enabled"),
+        "cloud_asr_enabled":     get_bool("cloud_asr_enabled"),
+        "quiet_hours_enabled":   get_bool("quiet_hours_enabled"),
+        "quiet_hours_start":     get_str("quiet_hours_start"),
+        "quiet_hours_end":       get_str("quiet_hours_end"),
+        "notification_badge":    get_bool("notification_badge"),
+        "notification_desktop":  get_bool("notification_desktop"),
+        "default_taxonomy":      get_str("default_taxonomy"),
+        "sync_interval_seconds": get_i64("sync_interval_seconds"),
     }))
 }
 
@@ -22,8 +53,30 @@ pub async fn update_setting(
     value: serde_json::Value,
     db: State<'_, Database>,
 ) -> Result<(), String> {
-    // TODO(P0): Validate key is in allowlist, serialize value, UPDATE settings
-    // Sensitive settings (cloud_ai_enabled, cloud_asr_enabled) require consent gating
-    let _ = (key, value, db);
-    Err("update_setting not yet implemented".into())
+    // Allowlist check — no arbitrary key injection
+    if !SETTINGS_ALLOWLIST.contains(&key.as_str()) {
+        return Err(format!("unknown or read-only setting: {key}"));
+    }
+
+    // Consent gate — block enabling cloud features without a consent record
+    if CONSENT_GATED.contains(&key.as_str()) && value.as_bool() == Some(true) {
+        return Err(format!(
+            "{key} requires explicit consent — consent flow not yet implemented"
+        ));
+    }
+
+    // Serialize value as JSON and store (value is already typed, e.g. bool / number / string)
+    let json_str = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+
+    // Use db.conn directly to avoid the double-encoding issue in the set_setting helper
+    db.conn
+        .execute(
+            "INSERT INTO settings(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+            rusqlite::params![key, json_str],
+        )
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
 }
