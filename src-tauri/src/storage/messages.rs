@@ -118,9 +118,75 @@ impl Database {
     }
 
     pub fn list_messages(&self, query: &MessageQuery) -> AppResult<Vec<Message>> {
-        // Stub: returns empty vec. Real impl builds dynamic WHERE clause.
-        let _ = query;
-        Ok(vec![])
+        let mut conditions: Vec<String> = vec!["retention_state != 'deleted'".to_owned()];
+        let mut vals: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+        if let Some(acc) = &query.account_id {
+            conditions.push("account_id = ?".to_owned());
+            vals.push(Box::new(acc.clone()));
+        }
+        if let Some(fld) = &query.folder {
+            conditions.push("folder = ?".to_owned());
+            vals.push(Box::new(fld.clone()));
+        }
+        if let Some(clf) = &query.classification {
+            conditions.push("classification = ?".to_owned());
+            vals.push(Box::new(clf.clone()));
+        }
+        if query.unread_only {
+            conditions.push("is_read = 0".to_owned());
+        }
+
+        let sql = format!(
+            "SELECT id, account_id, provider, provider_msg_id, conversation_id, folder,
+                    from_addr, to_addrs, cc_addrs, subject, date_sent, date_received,
+                    classification, urgency, action_needed, retention_state, eml_path,
+                    content_hash, is_read, has_attachments
+             FROM messages WHERE {} ORDER BY date_received DESC LIMIT ? OFFSET ?",
+            conditions.join(" AND ")
+        );
+        vals.push(Box::new(query.limit as i64));
+        vals.push(Box::new(query.offset as i64));
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(vals.iter().map(|v| v.as_ref())),
+            row_to_message,
+        )?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
+    }
+
+    pub fn get_message_by_id(&self, id: &str) -> AppResult<Option<Message>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, account_id, provider, provider_msg_id, conversation_id, folder,
+                    from_addr, to_addrs, cc_addrs, subject, date_sent, date_received,
+                    classification, urgency, action_needed, retention_state, eml_path,
+                    content_hash, is_read, has_attachments
+             FROM messages WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query(params![id])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(row_to_message(row)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn soft_delete_message(&self, account_id: &str, provider_msg_id: &str) -> AppResult<()> {
+        self.conn.execute(
+            "UPDATE messages SET retention_state = 'deleted'
+             WHERE account_id = ?1 AND provider_msg_id = ?2",
+            params![account_id, provider_msg_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_message_folder(&self, id: &str, folder: &str) -> AppResult<()> {
+        self.conn.execute(
+            "UPDATE messages SET folder = ?1 WHERE id = ?2",
+            params![folder, id],
+        )?;
+        Ok(())
     }
 
     pub fn insert_attachment(&self, msg_id: &str, att: &Attachment) -> AppResult<()> {
@@ -154,4 +220,31 @@ impl Database {
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
     }
+}
+
+fn row_to_message(row: &rusqlite::Row) -> rusqlite::Result<Message> {
+    let to_addrs_str: String = row.get(7)?;
+    let cc_addrs_str: String = row.get(8)?;
+    Ok(Message {
+        id: row.get(0)?,
+        account_id: row.get(1)?,
+        provider: row.get(2)?,
+        provider_msg_id: row.get(3)?,
+        conversation_id: row.get(4)?,
+        folder: row.get(5)?,
+        from_addr: row.get(6)?,
+        to_addrs: serde_json::from_str(&to_addrs_str).unwrap_or_default(),
+        cc_addrs: serde_json::from_str(&cc_addrs_str).unwrap_or_default(),
+        subject: row.get(9)?,
+        date_sent: row.get(10)?,
+        date_received: row.get(11)?,
+        classification: row.get(12)?,
+        urgency: row.get(13)?,
+        action_needed: row.get::<_, i64>(14)? != 0,
+        retention_state: row.get(15)?,
+        eml_path: row.get(16)?,
+        content_hash: row.get(17)?,
+        is_read: row.get::<_, i64>(18)? != 0,
+        has_attachments: row.get::<_, i64>(19)? != 0,
+    })
 }

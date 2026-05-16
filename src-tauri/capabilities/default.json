@@ -11,6 +11,7 @@
     "mail-agent:allow-sync",
     "mail-agent:allow-voice",
     "mail-agent:allow-export",
-    "mail-agent:allow-settings"
+    "mail-agent:allow-settings",
+    "notification:default"
   ]
 }

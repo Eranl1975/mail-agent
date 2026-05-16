@@ -1,5 +1,5 @@
 /// IPC commands for message read/move.
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tauri::State;
 
 use crate::storage::{db::Database, messages::Message};
@@ -34,11 +34,9 @@ pub async fn list_messages(
 #[tauri::command]
 pub async fn get_message(
     message_id: String,
-    _db: State<'_, Database>,
+    db: State<'_, Database>,
 ) -> Result<Option<Message>, String> {
-    // TODO(P0): Fetch + return message (metadata only; body served via asset protocol from .eml)
-    let _ = message_id;
-    Err("get_message not yet implemented".into())
+    db.get_message_by_id(&message_id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -47,9 +45,8 @@ pub async fn move_message(
     message_id: String,
     target_folder: String,
     user_approved: bool,
-    _db: State<'_, Database>,
+    db: State<'_, Database>,
 ) -> Result<(), String> {
-    // Policy: MoveMessage requires soft confirmation (user_approved from UI)
     use crate::policy::engine::{Action, AuthContext, PolicyEngine};
     PolicyEngine::authorize(&AuthContext {
         action: Action::MoveMessage,
@@ -58,7 +55,56 @@ pub async fn move_message(
     })
     .map_err(|e| e.to_string())?;
 
-    // TODO(P0): Call provider.move_message(), update DB, audit log
-    let _ = (account_id, message_id, target_folder);
-    Err("move_message not yet implemented".into())
+    let account = db
+        .get_account(&account_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("account {account_id} not found"))?;
+
+    let msg = db
+        .get_message_by_id(&message_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("message {message_id} not found"))?;
+
+    use crate::providers::{
+        gmail::client::GmailProvider,
+        imap::client::{ImapConfig, ImapProvider},
+        microsoft::client::MicrosoftProvider,
+        traits::MailProvider,
+    };
+
+    match account.provider.as_str() {
+        "gmail" => {
+            let client_id = db.get_setting("gmail_oauth_client_id").unwrap_or_default();
+            GmailProvider::new(client_id)
+                .move_message(&account_id, &msg.provider_msg_id, &target_folder)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        "microsoft" => {
+            let client_id = db
+                .get_setting("microsoft_oauth_client_id")
+                .unwrap_or_default();
+            MicrosoftProvider::new(client_id)
+                .move_message(&account_id, &msg.provider_msg_id, &target_folder)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        "imap" => {
+            let config_json = db
+                .get_setting(&format!("imap_config_{account_id}"))
+                .ok_or_else(|| format!("no IMAP config for {account_id}"))?;
+            let config: ImapConfig = serde_json::from_str(&config_json)
+                .map_err(|e| format!("invalid IMAP config: {e}"))?;
+            ImapProvider::with_config(config)
+                .move_message(&account_id, &msg.provider_msg_id, &target_folder)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        other => return Err(format!("unknown provider: {other}")),
+    }
+
+    db.update_message_folder(&message_id, &target_folder)
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
 }

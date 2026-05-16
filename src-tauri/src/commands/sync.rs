@@ -16,6 +16,7 @@ use crate::storage::{
 pub async fn start_sync(
     account_id: String,
     db: State<'_, Database>,
+    app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
     let account = db
         .get_account(&account_id)
@@ -86,7 +87,26 @@ pub async fn start_sync(
         let _ = db.upsert_message(&msg);
     }
 
-    // TODO(Milestone C): soft-delete messages in delta.removed
+    // Soft-delete messages that disappeared on the server
+    for provider_msg_id in &delta.removed {
+        let _ = db.soft_delete_message(&account_id, provider_msg_id);
+    }
+
+    // Desktop notification when new messages arrived
+    if !delta.added.is_empty() {
+        use tauri_plugin_notification::NotificationExt;
+        let count = delta.added.len();
+        let body = format!(
+            "{count} new message{}",
+            if count == 1 { "" } else { "s" }
+        );
+        let _ = app_handle
+            .notification()
+            .builder()
+            .title("Mail Agent")
+            .body(&body)
+            .show();
+    }
 
     // Persist updated cursor
     if let Some(next_cursor) = &delta.next_cursor {

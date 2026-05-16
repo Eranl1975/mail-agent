@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { listMessages } from "@/api/ipc";
+import { listMessages, startSync } from "@/api/ipc";
 import type { Message, ListMessagesRequest } from "@/types";
 
 interface MessagesState {
@@ -7,15 +7,21 @@ interface MessagesState {
   selected: Message | null;
   loading: boolean;
   error: string | null;
+  currentAccountId: string | null;
+  syncing: boolean;
   fetchMessages: (req: ListMessagesRequest) => Promise<void>;
   selectMessage: (msg: Message | null) => void;
+  setCurrentAccount: (id: string | null) => void;
+  syncAccount: (accountId: string) => Promise<void>;
 }
 
-export const useMessagesStore = create<MessagesState>((set) => ({
+export const useMessagesStore = create<MessagesState>((set, get) => ({
   messages: [],
   selected: null,
   loading: false,
   error: null,
+  currentAccountId: null,
+  syncing: false,
 
   fetchMessages: async (req: ListMessagesRequest) => {
     set({ loading: true, error: null });
@@ -28,4 +34,23 @@ export const useMessagesStore = create<MessagesState>((set) => ({
   },
 
   selectMessage: (msg) => set({ selected: msg }),
+
+  setCurrentAccount: (id) => {
+    set({ currentAccountId: id });
+    if (id) {
+      get().fetchMessages({ account_id: id, unread_only: false, limit: 50, offset: 0 });
+    }
+  },
+
+  syncAccount: async (accountId: string) => {
+    set({ syncing: true, error: null });
+    try {
+      await startSync(accountId);
+      await get().fetchMessages({ account_id: accountId, unread_only: false, limit: 50, offset: 0 });
+    } catch (e) {
+      set({ error: String(e) });
+    } finally {
+      set({ syncing: false });
+    }
+  },
 }));
