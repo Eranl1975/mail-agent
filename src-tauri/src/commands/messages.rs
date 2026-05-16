@@ -46,6 +46,7 @@ pub async fn move_message(
     target_folder: String,
     user_approved: bool,
     db: State<'_, Database>,
+    audit: tauri::State<'_, crate::audit::logger::AuditLogger>,
 ) -> Result<(), String> {
     use crate::policy::engine::{Action, AuthContext, PolicyEngine};
     PolicyEngine::authorize(&AuthContext {
@@ -105,6 +106,14 @@ pub async fn move_message(
 
     db.update_message_folder(&message_id, &target_folder)
         .map_err(|e| e.to_string())?;
+
+    {
+        use crate::audit::logger::{ActorType, AuditEvent, EventResult};
+        let mut ev = AuditEvent::new("move_message", ActorType::User, EventResult::Success);
+        ev.account_id = Some(account_id.clone());
+        ev.message_ref = Some(message_id.clone());
+        let _ = audit.log(ev);
+    }
 
     Ok(())
 }

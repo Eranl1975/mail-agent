@@ -110,6 +110,7 @@ pub struct ApproveSendRequest {
 pub async fn approve_and_send(
     req: ApproveSendRequest,
     db: State<'_, Database>,
+    audit: tauri::State<'_, crate::audit::logger::AuditLogger>,
 ) -> Result<String, String> {
     // Policy: SendEmail — requires human approval, blocked from AI trigger
     use crate::policy::engine::{Action, AuthContext, PolicyEngine};
@@ -175,6 +176,13 @@ pub async fn approve_and_send(
         }
         other => return Err(format!("unknown provider: {other}")),
     };
+
+    {
+        use crate::audit::logger::{ActorType, AuditEvent, EventResult};
+        let mut ev = AuditEvent::new("send_email", ActorType::User, EventResult::Success);
+        ev.account_id = Some(req.account_id.clone());
+        let _ = audit.log(ev);
+    }
 
     Ok(provider_msg_id)
 }

@@ -17,6 +17,7 @@ pub async fn start_sync(
     account_id: String,
     db: State<'_, Database>,
     app_handle: tauri::AppHandle,
+    audit: tauri::State<'_, crate::audit::logger::AuditLogger>,
 ) -> Result<(), String> {
     let account = db
         .get_account(&account_id)
@@ -113,6 +114,18 @@ pub async fn start_sync(
         let sync_state = serde_json::json!({ "cursor": next_cursor });
         db.update_sync_state(&account_id, &sync_state)
             .map_err(|e| e.to_string())?;
+    }
+
+    {
+        use crate::audit::logger::{ActorType, AuditEvent, EventResult};
+        let mut ev = AuditEvent::new("sync_completed", ActorType::System, EventResult::Success);
+        ev.account_id = Some(account_id.clone());
+        ev.reason_code = Some(format!(
+            "{} added, {} removed",
+            delta.added.len(),
+            delta.removed.len()
+        ));
+        let _ = audit.log(ev);
     }
 
     Ok(())

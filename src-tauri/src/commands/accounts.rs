@@ -76,6 +76,7 @@ pub async fn remove_account(
     account_id: String,
     user_approved: bool,
     db: State<'_, Database>,
+    audit: tauri::State<'_, crate::audit::logger::AuditLogger>,
 ) -> Result<(), String> {
     use crate::policy::engine::{Action, AuthContext, PolicyEngine};
 
@@ -111,6 +112,13 @@ pub async fn remove_account(
 
     // Delete account row (CASCADE removes messages + attachments)
     db.delete_account(&account_id).map_err(|e| e.to_string())?;
+
+    {
+        use crate::audit::logger::{ActorType, AuditEvent, EventResult};
+        let mut ev = AuditEvent::new("wipe_account", ActorType::User, EventResult::Success);
+        ev.account_id = Some(account_id.clone());
+        let _ = audit.log(ev);
+    }
 
     Ok(())
 }

@@ -13,7 +13,9 @@ pub mod voice;
 use tauri::Manager;
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
+use audit::logger::AuditLogger;
 use commands::{accounts, export, messages, settings, sync, voice as voice_cmd};
+use secrets::SecretStore;
 use storage::db::Database;
 
 /// Build and configure the Tauri application.
@@ -40,7 +42,26 @@ pub fn run() {
             let db = Database::open(db_path).expect("failed to open encrypted database");
             app.manage(db);
 
-            // TODO(P0): Initialize AuditLogger and manage as state
+            // ── AuditLogger ───────────────────────────────────────────────
+            // Retrieve or generate the HMAC signing key for the audit log.
+            // Key lives in the OS keychain; raw bytes never touch disk.
+            use base64::engine::{general_purpose::STANDARD as B64, Engine as _};
+            let hmac_key_bytes = match SecretStore::get(SecretStore::audit_hmac_key())
+                .expect("failed to access secret store for audit key")
+            {
+                Some(key_b64) => B64
+                    .decode(key_b64.as_str())
+                    .expect("invalid audit HMAC key in keychain"),
+                None => {
+                    let key = crate::crypto::aes::generate_key();
+                    SecretStore::set(SecretStore::audit_hmac_key(), &key)
+                        .expect("failed to store audit HMAC key");
+                    B64.decode(&key).expect("invalid generated audit key")
+                }
+            };
+            let audit_logger = AuditLogger::new(app_dir.join("audit.jsonl"), &hmac_key_bytes);
+            app.manage(audit_logger);
+
             // TODO(P0): Schedule background sync tasks
 
             Ok(())
