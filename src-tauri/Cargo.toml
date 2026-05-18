@@ -87,7 +87,7 @@ lettre = { version = "0.11", features = ["tokio1-rustls-tls", "smtp-transport", 
 # TLS for raw TCP streams (IMAP)
 tokio-rustls = "0.26"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
-webpki-roots = "0.26"
+webpki-roots = "1.0"
 urlencoding = "2"
 
 # Async stream utilities (needed for async-imap stream consumption)
