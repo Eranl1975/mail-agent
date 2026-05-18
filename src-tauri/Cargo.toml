@@ -79,7 +79,7 @@ regex = { version = "1", default-features = false, features = ["std"] }
 open = "5"
 
 # IMAP (async, tokio-compatible)
-async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
+async-imap = { version = "0.11", default-features = false, features = ["runtime-tokio"] }
 
 # SMTP
 lettre = { version = "0.11", features = ["tokio1-rustls-tls", "smtp-transport", "builder"], default-features = false }
