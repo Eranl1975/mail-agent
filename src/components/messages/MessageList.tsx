@@ -15,6 +15,7 @@ export function MessageList() {
     syncAccount,
   } = useMessagesStore();
   const accounts = useAccountsStore((s) => s.accounts);
+  const unreadCount = messages.filter((m) => !m.is_read).length;
 
   // Auto-select the first account on mount
   useEffect(() => {
@@ -47,6 +48,21 @@ export function MessageList() {
             </option>
           ))}
         </select>
+        {unreadCount > 0 && (
+          <span
+            style={{
+              background: "#1976d2",
+              color: "#fff",
+              borderRadius: 10,
+              padding: "0.1rem 0.45rem",
+              fontSize: "0.7rem",
+              fontWeight: 700,
+              flexShrink: 0,
+            }}
+          >
+            {unreadCount}
+          </span>
+        )}
         <button
           onClick={() => currentAccountId && syncAccount(currentAccountId)}
           disabled={!currentAccountId || syncing}

@@ -143,6 +143,7 @@ pub fn run() {
             // Messages
             messages::list_messages,
             messages::get_message,
+            messages::mark_read,
             messages::move_message,
             messages::fetch_message_body,
             // Sync

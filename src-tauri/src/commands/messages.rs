@@ -48,6 +48,14 @@ pub async fn get_message(
 }
 
 #[tauri::command]
+pub async fn mark_read(
+    message_id: String,
+    db: State<'_, Database>,
+) -> Result<(), String> {
+    db.mark_message_read(&message_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn move_message(
     account_id: String,
     message_id: String,

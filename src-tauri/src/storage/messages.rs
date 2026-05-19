@@ -181,6 +181,14 @@ impl Database {
         Ok(())
     }
 
+    pub fn mark_message_read(&self, id: &str) -> AppResult<()> {
+        self.conn.execute(
+            "UPDATE messages SET is_read = 1 WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
     pub fn update_message_folder(&self, id: &str, folder: &str) -> AppResult<()> {
         self.conn.execute(
             "UPDATE messages SET folder = ?1 WHERE id = ?2",

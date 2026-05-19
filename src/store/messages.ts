@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
-import { listMessages, startSync } from "@/api/ipc";
+import { listMessages, markRead, startSync } from "@/api/ipc";
 import type { Message, ListMessagesRequest } from "@/types";
 
 interface MessagesState {
@@ -35,7 +35,19 @@ export const useMessagesStore = create<MessagesState>((set, get) => ({
     }
   },
 
-  selectMessage: (msg) => set({ selected: msg }),
+  selectMessage: (msg) => {
+    set({ selected: msg });
+    if (msg && !msg.is_read) {
+      // Optimistic UI update — clear bold immediately
+      set((s) => ({
+        messages: s.messages.map((m) =>
+          m.id === msg.id ? { ...m, is_read: true } : m
+        ),
+      }));
+      // Persist to DB best-effort
+      markRead(msg.id).catch(() => {});
+    }
+  },
 
   setCurrentAccount: (id) => {
     set({ currentAccountId: id });

@@ -36,6 +36,9 @@ export const listMessages = (req: ListMessagesRequest): Promise<Message[]> =>
 export const getMessage = (messageId: string): Promise<Message | null> =>
   invoke("get_message", { messageId });
 
+export const markRead = (messageId: string): Promise<void> =>
+  invoke("mark_read", { messageId });
+
 export const fetchMessageBody = (
   accountId: string,
   messageId: string,
