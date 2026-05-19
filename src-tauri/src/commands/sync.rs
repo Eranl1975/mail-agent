@@ -69,7 +69,8 @@ pub async fn run_sync(
         other => return Err(format!("unknown provider: {other}")),
     };
 
-    // Upsert added messages into local DB
+    // Upsert added messages into local DB; collect IDs for classification
+    let mut inserted: Vec<(String, &crate::providers::traits::MessageEnvelope)> = Vec::new();
     for envelope in &delta.added {
         let msg = NewMessage {
             account_id: account_id.to_owned(),
@@ -85,12 +86,60 @@ pub async fn run_sync(
             date_received: envelope.date_received.clone(),
         };
         // Ignore per-message errors so one bad message doesn't abort the sync
-        let _ = db.upsert_message(&msg);
+        if let Ok(msg_id) = db.upsert_message(&msg) {
+            inserted.push((msg_id, envelope));
+        }
+    }
+
+    // Classify newly inserted messages using the rules engine
+    if !inserted.is_empty() {
+        use crate::audit::logger::{ActorType, AuditEvent, EventResult};
+        use crate::classification::{rules::MessageContext, RuleEngine};
+
+        let rules = db.list_classification_rules(Some(account_id)).unwrap_or_default();
+        let engine = RuleEngine::new(rules);
+        for (msg_id, envelope) in &inserted {
+            let ctx = MessageContext {
+                from_addr: envelope.from_addr.clone(),
+                to_addrs: envelope.to_addrs.clone(),
+                cc_addrs: envelope.cc_addrs.clone(),
+                subject: envelope.subject.clone(),
+                folder: envelope.folder.clone(),
+                attachment_exts: vec![],
+                server_labels: vec![],
+            };
+            if let Ok(result) = engine.classify(&ctx) {
+                let _ = db.set_message_classification(
+                    msg_id,
+                    &result.target_folder,
+                    result.urgency.as_deref(),
+                    result.action_needed,
+                );
+                let mut ev = AuditEvent::new("message_classified", ActorType::System, EventResult::Success);
+                ev.account_id = Some(account_id.to_owned());
+                ev.message_ref = Some(msg_id.clone());
+                ev.reason_code = result.matched_rule_id.clone();
+                let _ = audit.log(ev);
+            }
+        }
     }
 
     // Soft-delete messages that disappeared on the server
     for provider_msg_id in &delta.removed {
         let _ = db.soft_delete_message(account_id, provider_msg_id);
+    }
+
+    // Emit Tauri event so the UI can auto-refresh without polling
+    {
+        use tauri::Emitter;
+        let _ = app_handle.emit(
+            "sync:updated",
+            serde_json::json!({
+                "account_id": account_id,
+                "added": delta.added.len(),
+                "removed": delta.removed.len(),
+            }),
+        );
     }
 
     // Desktop notification when new messages arrived

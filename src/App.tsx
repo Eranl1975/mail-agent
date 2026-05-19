@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useMessagesStore } from "@/store/messages";
 import { Shell } from "@/components/layout/Shell";
 import { AccountList } from "@/components/accounts/AccountList";
 import { AddAccountModal } from "@/components/accounts/AddAccountModal";
@@ -13,6 +14,11 @@ export function App() {
   const [view, setView] = useState<View>("inbox");
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [showVoiceReply, setShowVoiceReply] = useState(false);
+  const setupSyncListener = useMessagesStore((s) => s.setupSyncListener);
+
+  useEffect(() => {
+    setupSyncListener();
+  }, []);
 
   const sidebar = (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>

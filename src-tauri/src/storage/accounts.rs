@@ -103,6 +103,57 @@ impl Database {
         )?;
         Ok(())
     }
+
+    // ── Classification rules ──────────────────────────────────────────────────
+
+    /// Load all classification rules visible to an account:
+    /// global rules (account_id IS NULL) plus account-specific rules, sorted by priority.
+    pub fn list_classification_rules(
+        &self,
+        account_id: Option<&str>,
+    ) -> AppResult<Vec<crate::classification::rules::Rule>> {
+        use crate::classification::rules::{Rule, RuleType};
+
+        type Row = (String, String, String, String, Option<String>, i64, u32, i64);
+
+        let rows: Vec<Row> = if let Some(acc_id) = account_id {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, rule_type, pattern, target_folder, urgency_override,
+                        action_flag, priority, enabled
+                 FROM classification_rules
+                 WHERE account_id IS NULL OR account_id = ?1
+                 ORDER BY priority ASC",
+            )?;
+            stmt.query_map(params![acc_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
+                    row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        } else {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, rule_type, pattern, target_folder, urgency_override,
+                        action_flag, priority, enabled
+                 FROM classification_rules
+                 WHERE account_id IS NULL
+                 ORDER BY priority ASC",
+            )?;
+            stmt.query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
+                    row.get(4)?, row.get(5)?, row.get(6)?, row.get(7)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?
+        };
+
+        rows.into_iter()
+            .map(|(id, rule_type_str, pattern, target_folder, urgency_override, action_flag, priority, enabled)| {
+                let rule_type: RuleType =
+                    serde_json::from_value(serde_json::Value::String(rule_type_str.clone()))
+                        .map_err(|e| AppError::Internal(format!("invalid rule_type '{rule_type_str}': {e}")))?;
+                Ok(Rule { id, rule_type, pattern, target_folder, urgency_override,
+                    action_flag: action_flag != 0, priority, enabled: enabled != 0 })
+            })
+            .collect()
+    }
 }
 
 fn row_to_account(row: &rusqlite::Row) -> rusqlite::Result<Account> {

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { listen } from "@tauri-apps/api/event";
 import { listMessages, startSync } from "@/api/ipc";
 import type { Message, ListMessagesRequest } from "@/types";
 
@@ -13,6 +14,7 @@ interface MessagesState {
   selectMessage: (msg: Message | null) => void;
   setCurrentAccount: (id: string | null) => void;
   syncAccount: (accountId: string) => Promise<void>;
+  setupSyncListener: () => Promise<void>;
 }
 
 export const useMessagesStore = create<MessagesState>((set, get) => ({
@@ -52,5 +54,14 @@ export const useMessagesStore = create<MessagesState>((set, get) => ({
     } finally {
       set({ syncing: false });
     }
+  },
+
+  setupSyncListener: async () => {
+    await listen("sync:updated", () => {
+      const { currentAccountId, fetchMessages } = get();
+      if (currentAccountId) {
+        fetchMessages({ account_id: currentAccountId, unread_only: false, limit: 50, offset: 0 });
+      }
+    });
   },
 }));
