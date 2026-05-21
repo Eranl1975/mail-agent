@@ -55,32 +55,31 @@ pub async fn generate_draft(
     req: GenerateDraftRequest,
     db: State<'_, Database>,
 ) -> Result<DraftResponse, String> {
-    let (from, to, subject, account_id) =
-        if let Some(msg_id) = &req.in_reply_to_message_id {
-            let msg = db
-                .get_message_by_id(msg_id)
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| format!("message {msg_id} not found"))?;
-            let account = db
-                .get_account(&msg.account_id)
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| format!("account {} not found", msg.account_id))?;
-            let subj = if msg.subject.starts_with("Re: ") {
-                msg.subject.clone()
-            } else {
-                format!("Re: {}", msg.subject)
-            };
-            (account.alias, vec![msg.from_addr], subj, msg.account_id)
+    let (from, to, subject, account_id) = if let Some(msg_id) = &req.in_reply_to_message_id {
+        let msg = db
+            .get_message_by_id(msg_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("message {msg_id} not found"))?;
+        let account = db
+            .get_account(&msg.account_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("account {} not found", msg.account_id))?;
+        let subj = if msg.subject.starts_with("Re: ") {
+            msg.subject.clone()
         } else {
-            // New message — use the first enabled account
-            let acc = db
-                .list_accounts()
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .find(|a| a.enabled)
-                .ok_or("no enabled account found — add an account first")?;
-            (acc.alias.clone(), vec![], String::new(), acc.id)
+            format!("Re: {}", msg.subject)
         };
+        (account.alias, vec![msg.from_addr], subj, msg.account_id)
+    } else {
+        // New message — use the first enabled account
+        let acc = db
+            .list_accounts()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|a| a.enabled)
+            .ok_or("no enabled account found — add an account first")?;
+        (acc.alias.clone(), vec![], String::new(), acc.id)
+    };
 
     Ok(DraftResponse {
         draft_id: uuid::Uuid::new_v4().to_string(),

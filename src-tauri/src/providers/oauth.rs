@@ -9,10 +9,7 @@
 /// - Loopback listener is bound on a random port and closed after one request
 /// - Browser is opened via the OS (open crate) — no embedded webview
 /// - Timeout: 120 seconds; flow is abandoned if user doesn't complete in time
-use base64::{
-    engine::general_purpose::{URL_SAFE_NO_PAD as B64URL},
-    Engine as _,
-};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
 use rand::RngCore;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -193,9 +190,8 @@ async fn accept_callback(listener: TcpListener) -> AppResult<String> {
     let request = String::from_utf8_lossy(&buf[..n]);
 
     // Parse: "GET /callback?code=...&scope=... HTTP/1.1"
-    let code = parse_code_from_request(&request).ok_or_else(|| {
-        AppError::OAuth("no authorization code in callback request".into())
-    })?;
+    let code = parse_code_from_request(&request)
+        .ok_or_else(|| AppError::OAuth("no authorization code in callback request".into()))?;
 
     // Send a friendly completion page
     let body = r#"<!DOCTYPE html>

@@ -74,9 +74,10 @@ pub async fn login(client_id: &str, db: &Database) -> AppResult<String> {
             message: format!("graph /me: {e}"),
         })?;
 
-    let email = me.mail
-        .or(me.user_principal_name)
-        .unwrap_or_else(|| me.display_name.unwrap_or_else(|| Uuid::new_v4().to_string()));
+    let email = me.mail.or(me.user_principal_name).unwrap_or_else(|| {
+        me.display_name
+            .unwrap_or_else(|| Uuid::new_v4().to_string())
+    });
 
     let account_id = Uuid::new_v4().to_string();
 
@@ -124,14 +125,26 @@ pub async fn refresh_token(account_id: &str, client_id: &str) -> AppResult<()> {
 /// Remove tokens from keychain.
 /// Microsoft has no public token revocation endpoint for installed apps.
 pub async fn revoke(account_id: &str) -> AppResult<()> {
-    let _ = SecretStore::delete(&SecretStore::token_key("microsoft", account_id, "access_token"));
-    let _ = SecretStore::delete(&SecretStore::token_key("microsoft", account_id, "refresh_token"));
+    let _ = SecretStore::delete(&SecretStore::token_key(
+        "microsoft",
+        account_id,
+        "access_token",
+    ));
+    let _ = SecretStore::delete(&SecretStore::token_key(
+        "microsoft",
+        account_id,
+        "refresh_token",
+    ));
     info!(account_id, "Microsoft tokens removed from keychain");
     Ok(())
 }
 
 /// Get the stored access token.
 pub fn get_access_token(account_id: &str) -> AppResult<Zeroizing<String>> {
-    SecretStore::get(&SecretStore::token_key("microsoft", account_id, "access_token"))?
-        .ok_or_else(|| AppError::OAuth(format!("no access token for {account_id}")))
+    SecretStore::get(&SecretStore::token_key(
+        "microsoft",
+        account_id,
+        "access_token",
+    ))?
+    .ok_or_else(|| AppError::OAuth(format!("no access token for {account_id}")))
 }

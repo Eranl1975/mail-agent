@@ -76,8 +76,8 @@ pub async fn export_messages(
         rand::rngs::OsRng.fill_bytes(&mut salt);
 
         // Argon2id — OWASP recommended minimum: m=65536, t=3, p=1
-        let params = Params::new(65536, 3, 1, Some(32))
-            .map_err(|e| format!("argon2 params: {e}"))?;
+        let params =
+            Params::new(65536, 3, 1, Some(32)).map_err(|e| format!("argon2 params: {e}"))?;
         let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
         let mut key = [0u8; 32];
         argon2
@@ -125,9 +125,7 @@ pub async fn export_messages(
         }
 
         // Copy downloaded attachments
-        let attachments = db
-            .get_attachments_for_message(&msg.id)
-            .unwrap_or_default();
+        let attachments = db.get_attachments_for_message(&msg.id).unwrap_or_default();
         for att in &attachments {
             if att.downloaded {
                 if let Some(local_path) = &att.local_path {
@@ -184,10 +182,7 @@ pub async fn export_messages(
         use crate::audit::logger::{ActorType, AuditEvent, EventResult};
         let mut ev = AuditEvent::new("export_created", ActorType::User, EventResult::Success);
         ev.account_id = req.account_id.clone();
-        ev.reason_code = Some(format!(
-            "{msg_count} messages, encrypted={}",
-            req.encrypt
-        ));
+        ev.reason_code = Some(format!("{msg_count} messages, encrypted={}", req.encrypt));
         let _ = audit.log(ev);
     }
 

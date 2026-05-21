@@ -208,8 +208,7 @@ async fn add_imap_account(
         .await
         .map_err(|e| {
             // Clean up stored password if test fails
-            let _ =
-                SecretStore::delete(&SecretStore::token_key("imap", &account_id, "password"));
+            let _ = SecretStore::delete(&SecretStore::token_key("imap", &account_id, "password"));
             e.to_string()
         })?;
 

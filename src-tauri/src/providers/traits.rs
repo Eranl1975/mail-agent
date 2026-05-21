@@ -84,11 +84,7 @@ pub trait MailProvider: Send + Sync {
     fn provider_id(&self) -> &'static str;
 
     /// Fetch a delta of changes since `cursor` (None = full sync from start).
-    async fn sync_delta(
-        &self,
-        account_id: &str,
-        cursor: Option<&str>,
-    ) -> AppResult<SyncDelta>;
+    async fn sync_delta(&self, account_id: &str, cursor: Option<&str>) -> AppResult<SyncDelta>;
 
     /// Download the full raw MIME for a single message.
     async fn fetch_raw_message(

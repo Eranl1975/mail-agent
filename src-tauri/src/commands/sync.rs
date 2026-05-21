@@ -7,10 +7,7 @@ use crate::providers::{
     microsoft::client::MicrosoftProvider,
     traits::MailProvider,
 };
-use crate::storage::{
-    db::Database,
-    messages::NewMessage,
-};
+use crate::storage::{db::Database, messages::NewMessage};
 
 /// Core sync logic — called by both the IPC command and the background scheduler.
 pub async fn run_sync(
@@ -35,9 +32,7 @@ pub async fn run_sync(
     // Build provider and run delta sync
     let delta = match account.provider.as_str() {
         "gmail" => {
-            let client_id = db
-                .get_setting("gmail_oauth_client_id")
-                .unwrap_or_default();
+            let client_id = db.get_setting("gmail_oauth_client_id").unwrap_or_default();
             let provider = GmailProvider::new(client_id);
             provider
                 .sync_delta(account_id, cursor)
@@ -96,7 +91,9 @@ pub async fn run_sync(
         use crate::audit::logger::{ActorType, AuditEvent, EventResult};
         use crate::classification::{rules::MessageContext, RuleEngine};
 
-        let rules = db.list_classification_rules(Some(account_id)).unwrap_or_default();
+        let rules = db
+            .list_classification_rules(Some(account_id))
+            .unwrap_or_default();
         let engine = RuleEngine::new(rules);
         for (msg_id, envelope) in &inserted {
             let ctx = MessageContext {
@@ -115,7 +112,11 @@ pub async fn run_sync(
                     result.urgency.as_deref(),
                     result.action_needed,
                 );
-                let mut ev = AuditEvent::new("message_classified", ActorType::System, EventResult::Success);
+                let mut ev = AuditEvent::new(
+                    "message_classified",
+                    ActorType::System,
+                    EventResult::Success,
+                );
                 ev.account_id = Some(account_id.to_owned());
                 ev.message_ref = Some(msg_id.clone());
                 ev.reason_code = result.matched_rule_id.clone();
@@ -146,10 +147,7 @@ pub async fn run_sync(
     if !delta.added.is_empty() {
         use tauri_plugin_notification::NotificationExt;
         let count = delta.added.len();
-        let body = format!(
-            "{count} new message{}",
-            if count == 1 { "" } else { "s" }
-        );
+        let body = format!("{count} new message{}", if count == 1 { "" } else { "s" });
         let _ = app_handle
             .notification()
             .builder()

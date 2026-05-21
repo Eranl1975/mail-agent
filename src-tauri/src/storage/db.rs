@@ -26,8 +26,8 @@ impl Database {
             }
         };
 
-        let conn = Connection::open(&db_path)
-            .map_err(|e| AppError::Database(format!("open: {e}")))?;
+        let conn =
+            Connection::open(&db_path).map_err(|e| AppError::Database(format!("open: {e}")))?;
 
         // Apply SQLCipher key (PRAGMA key must be the first operation)
         conn.execute_batch(&format!("PRAGMA key = '{}';", key.as_str()))

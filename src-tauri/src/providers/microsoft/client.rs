@@ -25,22 +25,47 @@ impl MicrosoftProvider {
         MicrosoftProvider { http, client_id }
     }
 
-    async fn get(&self, account_id: &str, url: &str, params: &[(&str, &str)]) -> AppResult<serde_json::Value> {
-        self.authed_request(account_id, || self.http.get(url).query(params)).await
+    async fn get(
+        &self,
+        account_id: &str,
+        url: &str,
+        params: &[(&str, &str)],
+    ) -> AppResult<serde_json::Value> {
+        self.authed_request(account_id, || self.http.get(url).query(params))
+            .await
     }
 
-    async fn post<B: Serialize>(&self, account_id: &str, url: &str, body: &B) -> AppResult<serde_json::Value> {
-        self.authed_request(account_id, || self.http.post(url).json(body)).await
+    async fn post<B: Serialize>(
+        &self,
+        account_id: &str,
+        url: &str,
+        body: &B,
+    ) -> AppResult<serde_json::Value> {
+        self.authed_request(account_id, || self.http.post(url).json(body))
+            .await
     }
 
     async fn get_raw(&self, account_id: &str, url: &str) -> AppResult<Vec<u8>> {
         let token = auth::get_access_token(account_id)?;
-        let resp = self.http.get(url).bearer_auth(token.as_str()).send().await?;
+        let resp = self
+            .http
+            .get(url)
+            .bearer_auth(token.as_str())
+            .send()
+            .await?;
         if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
             warn!(account_id, "Microsoft 401 on raw fetch — refreshing");
             auth::refresh_token(account_id, &self.client_id).await?;
             let new_token = auth::get_access_token(account_id)?;
-            return Ok(self.http.get(url).bearer_auth(new_token.as_str()).send().await?.bytes().await?.to_vec());
+            return Ok(self
+                .http
+                .get(url)
+                .bearer_auth(new_token.as_str())
+                .send()
+                .await?
+                .bytes()
+                .await?
+                .to_vec());
         }
         Ok(resp.bytes().await?.to_vec())
     }
@@ -55,13 +80,23 @@ impl MicrosoftProvider {
             warn!(account_id, "Microsoft 401 — refreshing token");
             auth::refresh_token(account_id, &self.client_id).await?;
             let new_token = auth::get_access_token(account_id)?;
-            return make_req().bearer_auth(new_token.as_str()).send().await?
-                .json::<serde_json::Value>().await
-                .map_err(|e| AppError::Provider { provider: "microsoft".into(), message: e.to_string() });
+            return make_req()
+                .bearer_auth(new_token.as_str())
+                .send()
+                .await?
+                .json::<serde_json::Value>()
+                .await
+                .map_err(|e| AppError::Provider {
+                    provider: "microsoft".into(),
+                    message: e.to_string(),
+                });
         }
-        resp.json::<serde_json::Value>().await.map_err(|e| {
-            AppError::Provider { provider: "microsoft".into(), message: e.to_string() }
-        })
+        resp.json::<serde_json::Value>()
+            .await
+            .map_err(|e| AppError::Provider {
+                provider: "microsoft".into(),
+                message: e.to_string(),
+            })
     }
 }
 
@@ -137,23 +172,30 @@ impl MailProvider for MicrosoftProvider {
 
         loop {
             let data = self.get(account_id, &current_url, &[]).await?;
-            let resp: DeltaResponse = serde_json::from_value(data).map_err(|e| {
-                AppError::Provider { provider: "microsoft".into(), message: format!("delta parse: {e}") }
-            })?;
+            let resp: DeltaResponse =
+                serde_json::from_value(data).map_err(|e| AppError::Provider {
+                    provider: "microsoft".into(),
+                    message: format!("delta parse: {e}"),
+                })?;
 
             for msg in resp.value {
                 if msg.removed.is_some() {
                     removed.push(msg.id);
                 } else {
-                    let from = msg.from
+                    let from = msg
+                        .from
                         .and_then(|f| f.email_address)
                         .and_then(|a| a.address)
                         .unwrap_or_default();
-                    let to: Vec<String> = msg.to_recipients.unwrap_or_default()
+                    let to: Vec<String> = msg
+                        .to_recipients
+                        .unwrap_or_default()
                         .into_iter()
                         .filter_map(|r| r.email_address?.address)
                         .collect();
-                    let cc: Vec<String> = msg.cc_recipients.unwrap_or_default()
+                    let cc: Vec<String> = msg
+                        .cc_recipients
+                        .unwrap_or_default()
                         .into_iter()
                         .filter_map(|r| r.email_address?.address)
                         .collect();
@@ -190,16 +232,28 @@ impl MailProvider for MicrosoftProvider {
         })
     }
 
-    async fn fetch_raw_message(&self, account_id: &str, provider_msg_id: &str) -> AppResult<RawMessage> {
+    async fn fetch_raw_message(
+        &self,
+        account_id: &str,
+        provider_msg_id: &str,
+    ) -> AppResult<RawMessage> {
         // GET /me/messages/{id}/$value returns raw MIME stream
         let url = format!("{GRAPH_BASE}/messages/{provider_msg_id}/$value");
         let raw_mime = self.get_raw(account_id, &url).await?;
 
         // Also get metadata for folder + dates
-        let meta_url = format!("{GRAPH_BASE}/messages/{provider_msg_id}?$select=id,receivedDateTime,parentFolderId");
+        let meta_url = format!(
+            "{GRAPH_BASE}/messages/{provider_msg_id}?$select=id,receivedDateTime,parentFolderId"
+        );
         let meta = self.get(account_id, &meta_url, &[]).await?;
-        let date_received = meta["receivedDateTime"].as_str().unwrap_or_default().to_owned();
-        let folder = meta["parentFolderId"].as_str().unwrap_or("inbox").to_owned();
+        let date_received = meta["receivedDateTime"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let folder = meta["parentFolderId"]
+            .as_str()
+            .unwrap_or("inbox")
+            .to_owned();
 
         Ok(RawMessage {
             provider_msg_id: provider_msg_id.to_owned(),
@@ -210,8 +264,14 @@ impl MailProvider for MicrosoftProvider {
         })
     }
 
-    async fn fetch_attachment(&self, account_id: &str, provider_msg_id: &str, attachment_id: &str) -> AppResult<Vec<u8>> {
-        let url = format!("{GRAPH_BASE}/messages/{provider_msg_id}/attachments/{attachment_id}/$value");
+    async fn fetch_attachment(
+        &self,
+        account_id: &str,
+        provider_msg_id: &str,
+        attachment_id: &str,
+    ) -> AppResult<Vec<u8>> {
+        let url =
+            format!("{GRAPH_BASE}/messages/{provider_msg_id}/attachments/{attachment_id}/$value");
         self.get_raw(account_id, &url).await
     }
 
@@ -257,9 +317,15 @@ impl MailProvider for MicrosoftProvider {
                     content_type: "Text",
                     content: req.body_text.clone(),
                 },
-                to_recipients: req.to.iter().map(|addr| GraphSendRecipient {
-                    email_address: GraphSendAddress { address: addr.clone() },
-                }).collect(),
+                to_recipients: req
+                    .to
+                    .iter()
+                    .map(|addr| GraphSendRecipient {
+                        email_address: GraphSendAddress {
+                            address: addr.clone(),
+                        },
+                    })
+                    .collect(),
             },
         };
 
@@ -269,11 +335,26 @@ impl MailProvider for MicrosoftProvider {
         Ok(uuid::Uuid::new_v4().to_string())
     }
 
-    async fn move_message(&self, account_id: &str, provider_msg_id: &str, target_folder: &str) -> AppResult<()> {
+    async fn move_message(
+        &self,
+        account_id: &str,
+        provider_msg_id: &str,
+        target_folder: &str,
+    ) -> AppResult<()> {
         #[derive(Serialize)]
-        struct MoveRequest { #[serde(rename = "destinationId")] destination_id: String }
+        struct MoveRequest {
+            #[serde(rename = "destinationId")]
+            destination_id: String,
+        }
         let url = format!("{GRAPH_BASE}/messages/{provider_msg_id}/move");
-        self.post(account_id, &url, &MoveRequest { destination_id: target_folder.to_owned() }).await?;
+        self.post(
+            account_id,
+            &url,
+            &MoveRequest {
+                destination_id: target_folder.to_owned(),
+            },
+        )
+        .await?;
         Ok(())
     }
 

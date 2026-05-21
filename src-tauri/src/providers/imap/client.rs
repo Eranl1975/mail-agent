@@ -11,9 +11,8 @@ use async_imap::Client as ImapClient;
 use async_trait::async_trait;
 use futures::StreamExt;
 use lettre::{
-    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
-    message::header::ContentType,
-    transport::smtp::authentication::Credentials,
+    message::header::ContentType, transport::smtp::authentication::Credentials, AsyncSmtpTransport,
+    AsyncTransport, Message, Tokio1Executor,
 };
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
@@ -29,9 +28,9 @@ use crate::secrets::SecretStore;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImapConfig {
     pub imap_host: String,
-    pub imap_port: u16,     // typically 993 (IMAPS)
+    pub imap_port: u16, // typically 993 (IMAPS)
     pub smtp_host: String,
-    pub smtp_port: u16,     // typically 465 (SMTPS) or 587 (STARTTLS)
+    pub smtp_port: u16, // typically 465 (SMTPS) or 587 (STARTTLS)
     pub username: String,
     pub auth_method: ImapAuthMethod,
 }
@@ -177,10 +176,13 @@ impl MailProvider for ImapProvider {
 
     async fn sync_delta(&self, account_id: &str, cursor: Option<&str>) -> AppResult<SyncDelta> {
         let mut session = open_session(&self.config, account_id).await?;
-        session.select("INBOX").await.map_err(|e| AppError::Provider {
-            provider: "imap".into(),
-            message: format!("SELECT INBOX: {e}"),
-        })?;
+        session
+            .select("INBOX")
+            .await
+            .map_err(|e| AppError::Provider {
+                provider: "imap".into(),
+                message: format!("SELECT INBOX: {e}"),
+            })?;
 
         // cursor = max UID seen in last sync; None = full sync
         let search_query = match cursor {
@@ -309,10 +311,13 @@ impl MailProvider for ImapProvider {
         provider_msg_id: &str,
     ) -> AppResult<RawMessage> {
         let mut session = open_session(&self.config, account_id).await?;
-        session.select("INBOX").await.map_err(|e| AppError::Provider {
-            provider: "imap".into(),
-            message: format!("SELECT INBOX: {e}"),
-        })?;
+        session
+            .select("INBOX")
+            .await
+            .map_err(|e| AppError::Provider {
+                provider: "imap".into(),
+                message: format!("SELECT INBOX: {e}"),
+            })?;
 
         let mut stream = session
             .uid_fetch(provider_msg_id, "BODY.PEEK[] INTERNALDATE")
@@ -358,10 +363,13 @@ impl MailProvider for ImapProvider {
         attachment_id: &str, // IMAP body section number e.g. "2"
     ) -> AppResult<Vec<u8>> {
         let mut session = open_session(&self.config, account_id).await?;
-        session.select("INBOX").await.map_err(|e| AppError::Provider {
-            provider: "imap".into(),
-            message: format!("SELECT INBOX: {e}"),
-        })?;
+        session
+            .select("INBOX")
+            .await
+            .map_err(|e| AppError::Provider {
+                provider: "imap".into(),
+                message: format!("SELECT INBOX: {e}"),
+            })?;
 
         let query = format!("BODY.PEEK[{attachment_id}]");
         let mut stream = session
@@ -442,10 +450,13 @@ impl MailProvider for ImapProvider {
             .port(self.config.smtp_port)
             .build();
 
-        transport.send(email).await.map_err(|e| AppError::Provider {
-            provider: "imap".into(),
-            message: format!("SMTP send: {e}"),
-        })?;
+        transport
+            .send(email)
+            .await
+            .map_err(|e| AppError::Provider {
+                provider: "imap".into(),
+                message: format!("SMTP send: {e}"),
+            })?;
 
         Ok(uuid::Uuid::new_v4().to_string())
     }
@@ -457,10 +468,13 @@ impl MailProvider for ImapProvider {
         target_folder: &str,
     ) -> AppResult<()> {
         let mut session = open_session(&self.config, account_id).await?;
-        session.select("INBOX").await.map_err(|e| AppError::Provider {
-            provider: "imap".into(),
-            message: format!("SELECT INBOX: {e}"),
-        })?;
+        session
+            .select("INBOX")
+            .await
+            .map_err(|e| AppError::Provider {
+                provider: "imap".into(),
+                message: format!("SELECT INBOX: {e}"),
+            })?;
 
         // COPY to target, then flag \Deleted + EXPUNGE
         // (RFC 6851 UID MOVE is not universally supported)
@@ -481,13 +495,10 @@ impl MailProvider for ImapProvider {
             })?;
         while store_stream.next().await.is_some() {}
 
-        let mut expunge_stream = session
-            .expunge()
-            .await
-            .map_err(|e| AppError::Provider {
-                provider: "imap".into(),
-                message: format!("EXPUNGE: {e}"),
-            })?;
+        let mut expunge_stream = session.expunge().await.map_err(|e| AppError::Provider {
+            provider: "imap".into(),
+            message: format!("EXPUNGE: {e}"),
+        })?;
         while expunge_stream.next().await.is_some() {}
 
         let _ = session.logout().await;

@@ -48,10 +48,7 @@ pub async fn get_message(
 }
 
 #[tauri::command]
-pub async fn mark_read(
-    message_id: String,
-    db: State<'_, Database>,
-) -> Result<(), String> {
+pub async fn mark_read(message_id: String, db: State<'_, Database>) -> Result<(), String> {
     db.mark_message_read(&message_id).map_err(|e| e.to_string())
 }
 
@@ -160,7 +157,12 @@ pub async fn fetch_message_body(
         text = Some(String::from_utf8_lossy(&raw_mime).into_owned());
     }
 
-    Ok(MessageBodyResponse { message_id, text, html, has_attachments })
+    Ok(MessageBodyResponse {
+        message_id,
+        text,
+        html,
+        has_attachments,
+    })
 }
 
 /// Return raw MIME bytes — from disk cache if available, otherwise fetch from provider and save.
@@ -201,7 +203,9 @@ async fn get_raw_mime(
                 .map_err(|e| e.to_string())?
         }
         "microsoft" => {
-            let client_id = db.get_setting("microsoft_oauth_client_id").unwrap_or_default();
+            let client_id = db
+                .get_setting("microsoft_oauth_client_id")
+                .unwrap_or_default();
             MicrosoftProvider::new(client_id)
                 .fetch_raw_message(account_id, &msg.provider_msg_id)
                 .await

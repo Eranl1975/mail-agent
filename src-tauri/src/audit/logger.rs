@@ -100,8 +100,7 @@ impl AuditLogger {
     pub fn log(&self, mut event: AuditEvent) -> AppResult<()> {
         // Serialize without signature first → sign → re-serialize with signature
         event.signature = None;
-        let body =
-            serde_json::to_string(&event).map_err(|e| AppError::AuditLog(e.to_string()))?;
+        let body = serde_json::to_string(&event).map_err(|e| AppError::AuditLog(e.to_string()))?;
 
         let mut mac = HmacSha256::new_from_slice(&self.hmac_key)
             .map_err(|e| AppError::AuditLog(format!("hmac init: {e}")))?;
@@ -109,8 +108,7 @@ impl AuditLogger {
         let sig = hex::encode(mac.finalize().into_bytes());
         event.signature = Some(sig);
 
-        let line =
-            serde_json::to_string(&event).map_err(|e| AppError::AuditLog(e.to_string()))?;
+        let line = serde_json::to_string(&event).map_err(|e| AppError::AuditLog(e.to_string()))?;
 
         let mut file = OpenOptions::new()
             .create(true)

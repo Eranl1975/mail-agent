@@ -87,12 +87,10 @@ impl RuleEngine {
             }
             let matched = match rule.rule_type {
                 RuleType::Sender => ctx.from_addr.to_lowercase() == rule.pattern.to_lowercase(),
-                RuleType::Domain => {
-                    sender_domain
-                        .as_deref()
-                        .map(|d| d.eq_ignore_ascii_case(&rule.pattern))
-                        .unwrap_or(false)
-                }
+                RuleType::Domain => sender_domain
+                    .as_deref()
+                    .map(|d| d.eq_ignore_ascii_case(&rule.pattern))
+                    .unwrap_or(false),
                 RuleType::Recipient => ctx
                     .to_addrs
                     .iter()
@@ -152,7 +150,9 @@ impl RuleEngine {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn sender_domain(from: &str) -> Option<String> {
-    from.split('@').nth(1).map(|d| d.trim_end_matches('>').to_string())
+    from.split('@')
+        .nth(1)
+        .map(|d| d.trim_end_matches('>').to_string())
 }
 
 /// Match subject against a regex pattern with size limit to prevent ReDoS.
@@ -166,8 +166,8 @@ fn match_regex_safe(pattern: &str, subject: &str) -> AppResult<bool> {
     } else {
         subject
     };
-    let re = Regex::new(pattern)
-        .map_err(|e| AppError::Validation(format!("invalid regex: {e}")))?;
+    let re =
+        Regex::new(pattern).map_err(|e| AppError::Validation(format!("invalid regex: {e}")))?;
     Ok(re.is_match(subject))
 }
 

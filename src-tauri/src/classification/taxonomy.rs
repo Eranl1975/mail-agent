@@ -69,6 +69,10 @@ pub fn expand_folder_template(template: &str, year: i32, month: u32) -> String {
 /// Prevents directory traversal in folder names.
 pub fn validate_folder_path(path: &str) -> bool {
     // Must not contain path separators, null bytes, or traversal sequences
-    !path.contains("..") && !path.contains('\0') && !path.contains('\\')
-        && path.chars().all(|c| c.is_alphanumeric() || "/_{}-".contains(c))
+    !path.contains("..")
+        && !path.contains('\0')
+        && !path.contains('\\')
+        && path
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/_{}-".contains(c))
 }
