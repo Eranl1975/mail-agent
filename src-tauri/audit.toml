@@ -1,0 +1,21 @@
+# cargo-audit configuration for mail-agent
+# See: https://github.com/rustsec/rustsec/tree/main/cargo-audit
+
+[advisories]
+# ── rustls-webpki 0.101.7 ────────────────────────────────────────────────────
+# Root cause: lettre 0.11 → tokio-rustls 0.24 → rustls 0.21 → rustls-webpki 0.101.7
+# Upstream status: lettre 0.12 has not been released; the 0.101.x series has no
+# patch release that fixes these advisories. These will be resolved when lettre
+# publishes a release that depends on rustls 0.23 / rustls-webpki 0.103.x.
+# Risk: SMTP-path TLS certificate validation. mail-agent is a local-only client;
+# exposure is limited to outbound SMTP connections to configured servers.
+ignore = [
+    # Name constraints for URI names incorrectly accepted
+    "RUSTSEC-2026-0098",
+    # Name constraints accepted for wildcard certificates
+    "RUSTSEC-2026-0099",
+    # Reachable panic in CRL parsing
+    "RUSTSEC-2026-0104",
+    # CRLs not considered authoritative by distribution point
+    "RUSTSEC-2026-0049",
+]
