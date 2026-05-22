@@ -94,3 +94,134 @@ impl PolicyEngine {
         Ok(())
     }
 }
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ai(action: Action) -> AuthContext {
+        AuthContext {
+            action,
+            triggered_by_ai: true,
+            user_approved: true,
+        }
+    }
+
+    fn user(action: Action, approved: bool) -> AuthContext {
+        AuthContext {
+            action,
+            triggered_by_ai: false,
+            user_approved: approved,
+        }
+    }
+
+    // ── Prompt injection protection (AI cannot trigger irreversible actions) ──
+
+    #[test]
+    fn ai_cannot_send_email() {
+        assert!(PolicyEngine::authorize(&ai(Action::SendEmail)).is_err());
+    }
+
+    #[test]
+    fn ai_cannot_delete_hard() {
+        assert!(PolicyEngine::authorize(&ai(Action::DeleteMessageHard)).is_err());
+    }
+
+    #[test]
+    fn ai_cannot_delete_soft() {
+        assert!(PolicyEngine::authorize(&ai(Action::DeleteMessageSoft)).is_err());
+    }
+
+    #[test]
+    fn ai_cannot_move_message() {
+        assert!(PolicyEngine::authorize(&ai(Action::MoveMessage)).is_err());
+    }
+
+    #[test]
+    fn ai_cannot_archive_message() {
+        assert!(PolicyEngine::authorize(&ai(Action::ArchiveMessage)).is_err());
+    }
+
+    #[test]
+    fn ai_cannot_export_data() {
+        assert!(PolicyEngine::authorize(&ai(Action::ExportData)).is_err());
+    }
+
+    #[test]
+    fn ai_cannot_upload_to_cloud() {
+        assert!(PolicyEngine::authorize(&ai(Action::CloudUpload)).is_err());
+    }
+
+    #[test]
+    fn ai_cannot_revoke_token() {
+        assert!(PolicyEngine::authorize(&ai(Action::TokenRevoke)).is_err());
+    }
+
+    #[test]
+    fn ai_cannot_wipe_account() {
+        assert!(PolicyEngine::authorize(&ai(Action::WipeAccount)).is_err());
+    }
+
+    // ── AI is allowed to trigger read-only actions ─────────────────────────────
+
+    #[test]
+    fn ai_can_read_message() {
+        assert!(PolicyEngine::authorize(&ai(Action::ReadMessage)).is_ok());
+    }
+
+    #[test]
+    fn ai_can_list_messages() {
+        assert!(PolicyEngine::authorize(&ai(Action::ListMessages)).is_ok());
+    }
+
+    #[test]
+    fn ai_can_classify_message() {
+        assert!(PolicyEngine::authorize(&ai(Action::ClassifyMessage)).is_ok());
+    }
+
+    // ── Human approval gate ────────────────────────────────────────────────────
+
+    #[test]
+    fn export_denied_without_approval() {
+        assert!(PolicyEngine::authorize(&user(Action::ExportData, false)).is_err());
+    }
+
+    #[test]
+    fn export_allowed_with_approval() {
+        assert!(PolicyEngine::authorize(&user(Action::ExportData, true)).is_ok());
+    }
+
+    #[test]
+    fn send_denied_without_approval() {
+        assert!(PolicyEngine::authorize(&user(Action::SendEmail, false)).is_err());
+    }
+
+    #[test]
+    fn send_allowed_with_approval() {
+        assert!(PolicyEngine::authorize(&user(Action::SendEmail, true)).is_ok());
+    }
+
+    #[test]
+    fn wipe_denied_without_approval() {
+        assert!(PolicyEngine::authorize(&user(Action::WipeAccount, false)).is_err());
+    }
+
+    #[test]
+    fn token_revoke_denied_without_approval() {
+        assert!(PolicyEngine::authorize(&user(Action::TokenRevoke, false)).is_err());
+    }
+
+    // ── Semi-reversible actions do not need explicit approval ─────────────────
+
+    #[test]
+    fn move_allowed_without_approval() {
+        assert!(PolicyEngine::authorize(&user(Action::MoveMessage, false)).is_ok());
+    }
+
+    #[test]
+    fn archive_allowed_without_approval() {
+        assert!(PolicyEngine::authorize(&user(Action::ArchiveMessage, false)).is_ok());
+    }
+}

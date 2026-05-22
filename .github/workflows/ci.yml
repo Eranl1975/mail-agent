@@ -111,3 +111,28 @@ jobs:
         with:
           node-version: 22
       - run: npm audit --audit-level=high
+
+  # ── Security: cargo deny ───────────────────────────────────────────────────
+  cargo-deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: src-tauri/Cargo.toml
+          # Check licenses, bans, advisories, and sources
+          command: check
+          arguments: --all-features
+
+  # ── Secret scanning: gitleaks ─────────────────────────────────────────────
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history required for gitleaks git scan
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

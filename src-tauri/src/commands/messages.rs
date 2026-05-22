@@ -466,3 +466,93 @@ fn safe_filename(raw: &str) -> String {
         trimmed.to_owned()
     }
 }
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::safe_filename;
+
+    // ── Path traversal corpus (10+ patterns) ─────────────────────────────────
+
+    #[test]
+    fn traversal_dotdot_slash_stripped_to_basename() {
+        assert_eq!(safe_filename("../../etc/passwd"), "passwd");
+    }
+
+    #[test]
+    fn traversal_deep_dotdot_path() {
+        assert_eq!(safe_filename("../../../etc/shadow"), "shadow");
+    }
+
+    #[test]
+    fn traversal_absolute_unix_path() {
+        assert_eq!(safe_filename("/etc/shadow"), "shadow");
+    }
+
+    #[test]
+    fn traversal_root_only_path() {
+        // Path::file_name() returns None for "/" → falls back to "attachment"
+        assert_eq!(safe_filename("/"), "attachment");
+    }
+
+    #[test]
+    fn traversal_dotdot_only() {
+        // Path::file_name() returns None for ".." → falls back to "attachment"
+        assert_eq!(safe_filename(".."), "attachment");
+    }
+
+    #[test]
+    fn traversal_encoded_percent_slash_not_decoded() {
+        // URL-encoded slash (%2F) is NOT decoded by safe_filename
+        // Path::file_name() treats "..%2Fetc%2Fpasswd" as a single component on Unix
+        // After filtering, "%" is stripped but digits/letters remain — result is safe
+        let result = safe_filename("..%2Fetc%2Fpasswd");
+        assert!(!result.contains('/'), "no real slash in result");
+        assert!(!result.contains(".."), "no dotdot in result");
+    }
+
+    #[test]
+    fn windows_unsafe_chars_stripped() {
+        // Characters forbidden in Windows filenames: < > : " | ? *
+        assert_eq!(safe_filename("file<>:\"|?*.txt"), "file.txt");
+    }
+
+    #[test]
+    fn all_unsafe_chars_gives_attachment() {
+        assert_eq!(safe_filename("<>:\"|?*"), "attachment");
+        assert_eq!(safe_filename("   "), "attachment"); // whitespace only
+    }
+
+    #[test]
+    fn normal_filename_preserved() {
+        assert_eq!(
+            safe_filename("report-2024_final.pdf"),
+            "report-2024_final.pdf"
+        );
+        assert_eq!(safe_filename("my document.docx"), "my document.docx");
+    }
+
+    #[test]
+    fn leading_trailing_whitespace_trimmed() {
+        assert_eq!(safe_filename("  report.pdf  "), "report.pdf");
+    }
+
+    #[test]
+    fn very_long_filename_does_not_panic() {
+        let long = "a".repeat(10_000) + ".pdf";
+        let result = safe_filename(&long);
+        assert!(!result.is_empty());
+    }
+
+    #[test]
+    fn empty_input_gives_attachment() {
+        assert_eq!(safe_filename(""), "attachment");
+    }
+
+    #[test]
+    fn hidden_dot_file_preserved() {
+        // Dotfiles are valid — leading dot kept
+        assert_eq!(safe_filename(".gitignore"), ".gitignore");
+    }
+}

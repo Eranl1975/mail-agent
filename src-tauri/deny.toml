@@ -1,6 +1,18 @@
-[advisories]
-ignore = []
+# cargo-deny configuration for mail-agent
+# https://embarkstudios.github.io/cargo-deny/
 
+# ── Advisories ────────────────────────────────────────────────────────────────
+[advisories]
+# Known-unfixable CVEs in lettre 0.11 → rustls-webpki 0.101.
+# lettre 0.12 has not been released; remove these entries when it is.
+ignore = [
+    "RUSTSEC-2026-0049",
+    "RUSTSEC-2026-0098",
+    "RUSTSEC-2026-0099",
+    "RUSTSEC-2026-0104",
+]
+
+# ── Licenses ─────────────────────────────────────────────────────────────────
 [licenses]
 allow = [
     "MIT",
@@ -10,13 +22,28 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "Unicode-DFS-2016",
+    "Unicode-3.0",
+    "MPL-2.0",
     "Zlib",
     "CC0-1.0",
+    "Unlicense",
     "OpenSSL",
     "AGPL-3.0",
 ]
-deny = ["GPL-2.0", "GPL-3.0"]
 
+# ── Banned crates ─────────────────────────────────────────────────────────────
+[bans]
+# Warn on multiple versions — some duplication unavoidable with Tauri's GTK3 stack
+multiple-versions = "warn"
+wildcards = "allow"
+deny = [
+    # Require rustls throughout — no native TLS or OpenSSL
+    { name = "native-tls" },
+    { name = "openssl" },
+    { name = "openssl-sys" },
+]
+
+# ── Sources ───────────────────────────────────────────────────────────────────
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
