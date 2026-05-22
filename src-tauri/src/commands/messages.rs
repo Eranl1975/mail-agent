@@ -1,4 +1,4 @@
-/// IPC commands for message read/move.
+/// IPC commands for message read/move/attachments.
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -10,6 +10,7 @@ pub struct MessageBodyResponse {
     pub text: Option<String>,
     pub html: Option<String>,
     pub has_attachments: bool,
+    pub attachments: Vec<crate::storage::messages::Attachment>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -133,6 +134,7 @@ pub async fn move_message(
 
 /// Fetch and parse the full MIME body of a message.
 /// Uses the on-disk .eml cache if already downloaded; otherwise fetches from the provider.
+/// Also extracts inline attachments on first parse, saves them to disk, and records them in DB.
 #[tauri::command]
 pub async fn fetch_message_body(
     account_id: String,
@@ -150,18 +152,41 @@ pub async fn fetch_message_body(
     let mut text: Option<String> = None;
     let mut html: Option<String> = None;
     let mut has_attachments = false;
+    let mut raw_attachments: Vec<RawAttachment> = Vec::new();
+
     if let Ok(parsed) = mailparse::parse_mail(&raw_mime) {
-        walk_mime(&parsed, &mut text, &mut html, &mut has_attachments);
+        walk_mime(
+            &parsed,
+            &mut text,
+            &mut html,
+            &mut has_attachments,
+            &mut raw_attachments,
+        );
     } else {
         // Fallback: treat entire bytes as UTF-8 text
         text = Some(String::from_utf8_lossy(&raw_mime).into_owned());
     }
+
+    // Idempotent: return attachments already recorded in DB on repeated calls
+    let existing_atts = db
+        .get_attachments_for_message(&message_id)
+        .unwrap_or_default();
+
+    let attachments = if !existing_atts.is_empty() {
+        existing_atts
+    } else if !raw_attachments.is_empty() {
+        // First parse — save attachment bytes to disk and record in DB
+        save_raw_attachments(&account_id, &message_id, raw_attachments, &*db, &app_handle)?
+    } else {
+        Vec::new()
+    };
 
     Ok(MessageBodyResponse {
         message_id,
         text,
         html,
         has_attachments,
+        attachments,
     })
 }
 
@@ -243,12 +268,120 @@ async fn get_raw_mime(
     Ok(raw.raw_mime)
 }
 
-/// Recursively walk MIME parts, extracting text/plain and text/html body parts.
+/// Save raw attachment bytes to disk and insert records into the DB.
+fn save_raw_attachments(
+    account_id: &str,
+    message_id: &str,
+    raw_attachments: Vec<RawAttachment>,
+    db: &Database,
+    app_handle: &tauri::AppHandle,
+) -> Result<Vec<crate::storage::messages::Attachment>, String> {
+    const MAX_ATT_BYTES: usize = 50 * 1024 * 1024; // 50 MB per attachment
+
+    let app_dir = app_handle
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app data dir: {e}"))?;
+    let att_dir = app_dir
+        .join("messages")
+        .join(account_id)
+        .join(message_id)
+        .join("attachments");
+    std::fs::create_dir_all(&att_dir).map_err(|e| format!("create att dir: {e}"))?;
+
+    let mut saved: Vec<crate::storage::messages::Attachment> = Vec::new();
+    for raw_att in raw_attachments {
+        if raw_att.data.len() > MAX_ATT_BYTES {
+            continue; // skip oversized attachments
+        }
+        let safe_name = safe_filename(&raw_att.filename);
+        let att_path = att_dir.join(&safe_name);
+        if std::fs::write(&att_path, &raw_att.data).is_err() {
+            continue;
+        }
+        let checksum = crate::crypto::aes::sha256_hex(&raw_att.data);
+        let att = crate::storage::messages::Attachment {
+            id: uuid::Uuid::new_v4().to_string(),
+            message_id: message_id.to_owned(),
+            filename: safe_name,
+            mime_type: raw_att.mime_type,
+            size_bytes: raw_att.data.len() as i64,
+            local_path: Some(att_path.to_string_lossy().into_owned()),
+            checksum: Some(checksum),
+            downloaded: true,
+        };
+        let _ = db.insert_attachment(message_id, &att);
+        saved.push(att);
+    }
+    Ok(saved)
+}
+
+/// List attachments for a message (populated after first fetch_message_body call).
+#[tauri::command]
+pub async fn list_attachments(
+    message_id: String,
+    db: State<'_, Database>,
+) -> Result<Vec<crate::storage::messages::Attachment>, String> {
+    db.get_attachments_for_message(&message_id)
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Serialize)]
+pub struct AttachmentBytesResponse {
+    pub attachment_id: String,
+    pub filename: String,
+    pub mime_type: String,
+    /// Base64-encoded file content; renderer creates a Blob URL and triggers download.
+    pub data_base64: String,
+}
+
+/// Read a downloaded attachment from disk and return its content as base64.
+#[tauri::command]
+pub async fn get_attachment_bytes(
+    attachment_id: String,
+    db: State<'_, Database>,
+) -> Result<AttachmentBytesResponse, String> {
+    use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+
+    let att = db
+        .get_attachment_by_id(&attachment_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("attachment {attachment_id} not found"))?;
+
+    let path_str = att
+        .local_path
+        .as_ref()
+        .ok_or_else(|| "attachment not yet downloaded".to_owned())?;
+
+    // Canonicalize to prevent path traversal
+    let path = dunce::canonicalize(std::path::Path::new(path_str))
+        .map_err(|e| format!("invalid attachment path: {e}"))?;
+
+    let data = std::fs::read(&path).map_err(|e| format!("read attachment: {e}"))?;
+
+    Ok(AttachmentBytesResponse {
+        attachment_id,
+        filename: att.filename,
+        mime_type: att.mime_type,
+        data_base64: B64.encode(&data),
+    })
+}
+
+// ── Internal helpers ──────────────────────────────────────────────────────────
+
+struct RawAttachment {
+    filename: String,
+    mime_type: String,
+    data: Vec<u8>,
+}
+
+/// Recursively walk MIME parts, extracting text/plain, text/html, and attachments.
 fn walk_mime(
     part: &mailparse::ParsedMail,
     text: &mut Option<String>,
     html: &mut Option<String>,
     has_attachments: &mut bool,
+    raw_attachments: &mut Vec<RawAttachment>,
 ) {
     // Treat parts with Content-Disposition: attachment as attachments
     for hdr in &part.headers {
@@ -256,6 +389,16 @@ fn walk_mime(
             && hdr.get_value().to_lowercase().starts_with("attachment")
         {
             *has_attachments = true;
+            let filename = parse_disposition_filename(&part.headers)
+                .unwrap_or_else(|| "attachment".to_owned());
+            let mime_type = part.ctype.mimetype.clone();
+            if let Ok(data) = part.get_body_raw() {
+                raw_attachments.push(RawAttachment {
+                    filename,
+                    mime_type,
+                    data,
+                });
+            }
             return;
         }
     }
@@ -267,7 +410,59 @@ fn walk_mime(
         *html = part.get_body().ok();
     } else {
         for sub in &part.subparts {
-            walk_mime(sub, text, html, has_attachments);
+            walk_mime(sub, text, html, has_attachments, raw_attachments);
         }
+    }
+}
+
+/// Extract the filename parameter from Content-Disposition or Content-Type name=.
+fn parse_disposition_filename(headers: &[mailparse::MailHeader]) -> Option<String> {
+    for hdr in headers {
+        let key = hdr.get_key();
+        if key.eq_ignore_ascii_case("content-disposition") {
+            let val = hdr.get_value();
+            for segment in val.split(';') {
+                let s = segment.trim();
+                // RFC 5987 encoded: filename*=UTF-8''name.pdf
+                if let Some(rest) = s.strip_prefix("filename*=") {
+                    if let Some(encoded) = rest.splitn(3, '\'').nth(2) {
+                        return urlencoding::decode(encoded).ok().map(|v| v.into_owned());
+                    }
+                    return Some(rest.trim_matches('"').to_owned());
+                }
+                if let Some(rest) = s.strip_prefix("filename=") {
+                    return Some(rest.trim_matches('"').to_owned());
+                }
+            }
+        }
+        // Fallback: Content-Type name= parameter
+        if key.eq_ignore_ascii_case("content-type") {
+            let val = hdr.get_value();
+            for segment in val.split(';') {
+                let s = segment.trim();
+                if let Some(rest) = s.strip_prefix("name=") {
+                    return Some(rest.trim_matches('"').to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Sanitize an attachment filename: strip to basename, keep only safe characters.
+fn safe_filename(raw: &str) -> String {
+    let basename = std::path::Path::new(raw)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("attachment");
+    let sanitized: String = basename
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' '))
+        .collect();
+    let trimmed = sanitized.trim();
+    if trimmed.is_empty() {
+        "attachment".to_owned()
+    } else {
+        trimmed.to_owned()
     }
 }

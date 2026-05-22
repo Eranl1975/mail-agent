@@ -8,6 +8,8 @@ import type {
   AddAccountResponse,
   ApproveSendRequest,
   AppSettings,
+  Attachment,
+  AttachmentBytesResponse,
   DraftResponse,
   GenerateDraftRequest,
   Message,
@@ -44,6 +46,14 @@ export const fetchMessageBody = (
   messageId: string,
 ): Promise<MessageBodyResponse> =>
   invoke("fetch_message_body", { accountId, messageId });
+
+export const listAttachments = (messageId: string): Promise<Attachment[]> =>
+  invoke("list_attachments", { messageId });
+
+export const getAttachmentBytes = (
+  attachmentId: string,
+): Promise<AttachmentBytesResponse> =>
+  invoke("get_attachment_bytes", { attachmentId });
 
 export const moveMessage = (
   accountId: string,

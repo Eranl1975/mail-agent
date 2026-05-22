@@ -1,9 +1,94 @@
 import { useEffect, useState } from "react";
 import { useMessagesStore } from "@/store/messages";
-import { moveMessage, fetchMessageBody } from "@/api/ipc";
-import type { MessageBodyResponse } from "@/types";
+import { moveMessage, fetchMessageBody, getAttachmentBytes } from "@/api/ipc";
+import type { Attachment, MessageBodyResponse } from "@/types";
 
 const COMMON_FOLDERS = ["INBOX", "Sent", "Drafts", "Archive", "Spam", "Trash"];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function AttachmentPanel({ attachments }: { attachments: Attachment[] }) {
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const handleDownload = async (att: Attachment) => {
+    setDownloading(att.id);
+    setErrors((prev) => ({ ...prev, [att.id]: "" }));
+    try {
+      const result = await getAttachmentBytes(att.id);
+      // Decode base64 → Uint8Array → Blob → object URL → click
+      const binary = atob(result.data_base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const blob = new Blob([bytes], { type: result.mime_type || "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = result.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, [att.id]: String(e) }));
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  return (
+    <div style={{ marginTop: "1rem", borderTop: "1px solid #e0e0e0", paddingTop: "0.75rem" }}>
+      <div style={{ fontSize: "0.8rem", color: "#555", fontWeight: 600, marginBottom: "0.5rem" }}>
+        Attachments ({attachments.length})
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+        {attachments.map((att) => (
+          <div
+            key={att.id}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.75rem",
+              padding: "0.4rem 0.6rem",
+              background: "#f5f5f5",
+              borderRadius: 4,
+              fontSize: "0.8rem",
+            }}
+          >
+            <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {att.filename}
+            </span>
+            <span style={{ color: "#888", whiteSpace: "nowrap" }}>
+              {formatBytes(att.size_bytes)}
+            </span>
+            <button
+              onClick={() => handleDownload(att)}
+              disabled={downloading === att.id}
+              style={{
+                fontSize: "0.75rem",
+                padding: "0.2rem 0.6rem",
+                background: "#1976d2",
+                color: "#fff",
+                border: "none",
+                borderRadius: 3,
+                cursor: downloading === att.id ? "default" : "pointer",
+                opacity: downloading === att.id ? 0.6 : 1,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {downloading === att.id ? "Saving…" : "Download"}
+            </button>
+            {errors[att.id] && (
+              <span style={{ color: "red", fontSize: "0.7rem" }}>{errors[att.id]}</span>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export function MessageDetail() {
   const { selected, selectMessage, currentAccountId } = useMessagesStore();
@@ -128,6 +213,11 @@ export function MessageDetail() {
         <div style={{ color: "red", fontSize: "0.85rem", padding: "0.5rem 0" }}>
           Error loading body: {body.error}
         </div>
+      )}
+
+      {/* Attachments */}
+      {body.data && body.data.attachments.length > 0 && (
+        <AttachmentPanel attachments={body.data.attachments} />
       )}
 
       {/* Move to folder */}

@@ -207,6 +207,28 @@ impl Database {
         Ok(())
     }
 
+    pub fn get_attachment_by_id(&self, id: &str) -> AppResult<Option<Attachment>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, message_id, filename, mime_type, size_bytes, local_path, checksum, downloaded
+             FROM attachments WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query(params![id])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(Attachment {
+                id: row.get(0)?,
+                message_id: row.get(1)?,
+                filename: row.get(2)?,
+                mime_type: row.get(3)?,
+                size_bytes: row.get(4)?,
+                local_path: row.get(5)?,
+                checksum: row.get(6)?,
+                downloaded: row.get::<_, i64>(7)? != 0,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
     pub fn get_attachments_for_message(&self, msg_id: &str) -> AppResult<Vec<Attachment>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, message_id, filename, mime_type, size_bytes, local_path, checksum, downloaded

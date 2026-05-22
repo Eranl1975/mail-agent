@@ -146,6 +146,8 @@ pub fn run() {
             messages::mark_read,
             messages::move_message,
             messages::fetch_message_body,
+            messages::list_attachments,
+            messages::get_attachment_bytes,
             // Sync
             sync::start_sync,
             sync::sync_status,

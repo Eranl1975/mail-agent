@@ -80,6 +80,14 @@ export interface MessageBodyResponse {
   text?: string | null;
   html?: string | null;
   has_attachments: boolean;
+  attachments: Attachment[];
+}
+
+export interface AttachmentBytesResponse {
+  attachment_id: string;
+  filename: string;
+  mime_type: string;
+  data_base64: string;
 }
 
 // ── Voice / Draft ─────────────────────────────────────────────────────────────
