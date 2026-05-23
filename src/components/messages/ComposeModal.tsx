@@ -2,8 +2,18 @@ import { useState } from "react";
 import { useAccountsStore } from "@/store/accounts";
 import { approveAndSend } from "@/api/ipc";
 
+export interface ComposeInitialValues {
+  accountId?: string;
+  to?: string;
+  cc?: string;
+  subject?: string;
+  body?: string;
+}
+
 interface Props {
   onClose: () => void;
+  title?: string;
+  initialValues?: ComposeInitialValues;
 }
 
 const FIELD: React.CSSProperties = {
@@ -25,15 +35,16 @@ const LABEL: React.CSSProperties = {
   color: "#444",
 };
 
-export function ComposeModal({ onClose }: Props) {
+export function ComposeModal({ onClose, title, initialValues }: Props) {
   const accounts = useAccountsStore((s) => s.accounts);
   const enabled = accounts.filter((a) => a.enabled);
 
-  const [accountId, setAccountId] = useState(enabled[0]?.id ?? "");
-  const [to, setTo] = useState("");
-  const [cc, setCc] = useState("");
-  const [subject, setSubject] = useState("");
-  const [body, setBody] = useState("");
+  const defaultAccountId = initialValues?.accountId ?? enabled[0]?.id ?? "";
+  const [accountId, setAccountId] = useState(defaultAccountId);
+  const [to, setTo] = useState(initialValues?.to ?? "");
+  const [cc, setCc] = useState(initialValues?.cc ?? "");
+  const [subject, setSubject] = useState(initialValues?.subject ?? "");
+  const [body, setBody] = useState(initialValues?.body ?? "");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
@@ -59,7 +70,6 @@ export function ComposeModal({ onClose }: Props) {
         user_confirmed: true,
       });
       setSent(true);
-      // Close automatically after brief success confirmation
       setTimeout(onClose, 1500);
     } catch (err) {
       setError(String(err));
@@ -103,7 +113,7 @@ export function ComposeModal({ onClose }: Props) {
             borderBottom: "1px solid #eee",
           }}
         >
-          <h2 style={{ margin: 0, fontSize: "1.05rem" }}>New Message</h2>
+          <h2 style={{ margin: 0, fontSize: "1.05rem" }}>{title ?? "New Message"}</h2>
           <button
             onClick={onClose}
             disabled={sending}
