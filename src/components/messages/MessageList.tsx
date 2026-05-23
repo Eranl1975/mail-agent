@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useMessagesStore } from "@/store/messages";
 import { useAccountsStore } from "@/store/accounts";
 
+const FOLDERS = ["INBOX", "Sent", "Drafts", "Archive", "Spam", "Trash"];
+
 export function MessageList() {
   const {
     messages,
@@ -10,7 +12,9 @@ export function MessageList() {
     selected,
     selectMessage,
     currentAccountId,
+    currentFolder,
     setCurrentAccount,
+    setCurrentFolder,
     syncing,
     syncAccount,
     fetchMessages,
@@ -34,18 +38,19 @@ export function MessageList() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Re-fetch whenever account, search query, or unread filter changes
+  // Re-fetch whenever account, folder, search query, or unread filter changes
   useEffect(() => {
     if (currentAccountId) {
       fetchMessages({
         account_id: currentAccountId,
+        folder: currentFolder,
         unread_only: unreadOnly,
         search: debouncedSearch || undefined,
         limit: 50,
         offset: 0,
       });
     }
-  }, [currentAccountId, debouncedSearch, unreadOnly, fetchMessages]);
+  }, [currentAccountId, currentFolder, debouncedSearch, unreadOnly, fetchMessages]);
 
   const unreadCount = messages.filter((m) => !m.is_read).length;
 
@@ -102,6 +107,38 @@ export function MessageList() {
         </button>
       </div>
 
+      {/* Folder tabs */}
+      <div
+        style={{
+          display: "flex",
+          overflowX: "auto",
+          borderBottom: "1px solid #e0e0e0",
+          background: "#fafafa",
+        }}
+      >
+        {FOLDERS.map((f) => (
+          <button
+            key={f}
+            onClick={() => setCurrentFolder(f)}
+            disabled={!currentAccountId}
+            style={{
+              flexShrink: 0,
+              padding: "0.35rem 0.65rem",
+              fontSize: "0.75rem",
+              border: "none",
+              borderBottom: currentFolder === f ? "2px solid #1976d2" : "2px solid transparent",
+              background: "none",
+              color: currentFolder === f ? "#1976d2" : "#555",
+              fontWeight: currentFolder === f ? 700 : 400,
+              cursor: currentAccountId ? "pointer" : "default",
+              opacity: !currentAccountId ? 0.5 : 1,
+            }}
+          >
+            {f}
+          </button>
+        ))}
+      </div>
+
       {/* Filter bar: search + unread toggle */}
       <div
         style={{
@@ -156,7 +193,7 @@ export function MessageList() {
           <div style={{ padding: "1rem", color: "#888" }}>
             {debouncedSearch || unreadOnly
               ? "No messages match the current filter."
-              : "No messages — click Sync to fetch."}
+              : `No messages in ${currentFolder}.`}
           </div>
         )}
         <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>

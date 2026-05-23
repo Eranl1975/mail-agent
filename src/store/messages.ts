@@ -9,10 +9,12 @@ interface MessagesState {
   loading: boolean;
   error: string | null;
   currentAccountId: string | null;
+  currentFolder: string;
   syncing: boolean;
   fetchMessages: (req: ListMessagesRequest) => Promise<void>;
   selectMessage: (msg: Message | null) => void;
   setCurrentAccount: (id: string | null) => void;
+  setCurrentFolder: (folder: string) => void;
   syncAccount: (accountId: string) => Promise<void>;
   setupSyncListener: () => Promise<void>;
 }
@@ -23,6 +25,7 @@ export const useMessagesStore = create<MessagesState>((set, get) => ({
   loading: false,
   error: null,
   currentAccountId: null,
+  currentFolder: "INBOX",
   syncing: false,
 
   fetchMessages: async (req: ListMessagesRequest) => {
@@ -50,17 +53,22 @@ export const useMessagesStore = create<MessagesState>((set, get) => ({
   },
 
   setCurrentAccount: (id) => {
-    set({ currentAccountId: id });
+    set({ currentAccountId: id, currentFolder: "INBOX", selected: null });
     if (id) {
-      get().fetchMessages({ account_id: id, unread_only: false, limit: 50, offset: 0 });
+      get().fetchMessages({ account_id: id, folder: "INBOX", unread_only: false, limit: 50, offset: 0 });
     }
   },
 
+  setCurrentFolder: (folder) => {
+    set({ currentFolder: folder, selected: null });
+  },
+
   syncAccount: async (accountId: string) => {
+    const { currentFolder } = get();
     set({ syncing: true, error: null });
     try {
       await startSync(accountId);
-      await get().fetchMessages({ account_id: accountId, unread_only: false, limit: 50, offset: 0 });
+      await get().fetchMessages({ account_id: accountId, folder: currentFolder, unread_only: false, limit: 50, offset: 0 });
     } catch (e) {
       set({ error: String(e) });
     } finally {
@@ -70,9 +78,9 @@ export const useMessagesStore = create<MessagesState>((set, get) => ({
 
   setupSyncListener: async () => {
     await listen("sync:updated", () => {
-      const { currentAccountId, fetchMessages } = get();
+      const { currentAccountId, currentFolder, fetchMessages } = get();
       if (currentAccountId) {
-        fetchMessages({ account_id: currentAccountId, unread_only: false, limit: 50, offset: 0 });
+        fetchMessages({ account_id: currentAccountId, folder: currentFolder, unread_only: false, limit: 50, offset: 0 });
       }
     });
   },
