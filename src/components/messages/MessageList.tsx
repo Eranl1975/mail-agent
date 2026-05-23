@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useMessagesStore } from "@/store/messages";
+import { useMessagesStore, PAGE_SIZE } from "@/store/messages";
 import { useAccountsStore } from "@/store/accounts";
 
 const FOLDERS = ["INBOX", "Sent", "Drafts", "Archive", "Spam", "Trash"];
@@ -18,6 +18,8 @@ export function MessageList() {
     syncing,
     syncAccount,
     fetchMessages,
+    loadMore,
+    hasMore,
   } = useMessagesStore();
   const accounts = useAccountsStore((s) => s.accounts);
 
@@ -38,7 +40,7 @@ export function MessageList() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Re-fetch whenever account, folder, search query, or unread filter changes
+  // Re-fetch (page 1) whenever account, folder, search, or unread filter changes
   useEffect(() => {
     if (currentAccountId) {
       fetchMessages({
@@ -46,11 +48,20 @@ export function MessageList() {
         folder: currentFolder,
         unread_only: unreadOnly,
         search: debouncedSearch || undefined,
-        limit: 50,
+        limit: PAGE_SIZE,
         offset: 0,
       });
     }
   }, [currentAccountId, currentFolder, debouncedSearch, unreadOnly, fetchMessages]);
+
+  // Build the current filter request (shared between fetchMessages and loadMore)
+  const currentReq = {
+    account_id: currentAccountId ?? "",
+    folder: currentFolder,
+    unread_only: unreadOnly,
+    search: debouncedSearch || undefined,
+    limit: PAGE_SIZE,
+  };
 
   const unreadCount = messages.filter((m) => !m.is_read).length;
 
@@ -187,7 +198,9 @@ export function MessageList() {
 
       {/* Message list body */}
       <div style={{ flex: 1, overflowY: "auto" }}>
-        {loading && <div style={{ padding: "1rem", color: "#888" }}>Loading messages…</div>}
+        {loading && messages.length === 0 && (
+          <div style={{ padding: "1rem", color: "#888" }}>Loading messages…</div>
+        )}
         {error && <div style={{ padding: "1rem", color: "red" }}>Error: {error}</div>}
         {!loading && !error && messages.length === 0 && (
           <div style={{ padding: "1rem", color: "#888" }}>
@@ -229,6 +242,24 @@ export function MessageList() {
             </li>
           ))}
         </ul>
+
+        {/* Load more */}
+        {hasMore && (
+          <div style={{ padding: "0.75rem", textAlign: "center" }}>
+            <button
+              onClick={() => currentAccountId && loadMore(currentReq)}
+              disabled={loading || !currentAccountId}
+              style={{
+                fontSize: "0.8rem",
+                padding: "0.3rem 1rem",
+                cursor: loading ? "default" : "pointer",
+                opacity: loading ? 0.6 : 1,
+              }}
+            >
+              {loading ? "Loading…" : `Load more (showing ${messages.length})`}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
