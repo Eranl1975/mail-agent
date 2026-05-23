@@ -181,6 +181,26 @@ impl Database {
         Ok(())
     }
 
+    /// Soft-delete a message by local UUID (moves to Trash; reversible).
+    pub fn soft_delete_by_id(&self, id: &str) -> AppResult<()> {
+        self.conn.execute(
+            "UPDATE messages SET retention_state = 'deleted' WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    /// Permanently remove a message and its attachment records from local storage.
+    /// NOTE: does not call the server-side provider — actual mailbox deletion requires
+    /// implementing MailProvider::delete_message() per provider (future work).
+    pub fn hard_delete_by_id(&self, id: &str) -> AppResult<()> {
+        self.conn
+            .execute("DELETE FROM attachments WHERE message_id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM messages WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
     pub fn mark_message_read(&self, id: &str) -> AppResult<()> {
         self.conn
             .execute("UPDATE messages SET is_read = 1 WHERE id = ?1", params![id])?;

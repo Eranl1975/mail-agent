@@ -146,6 +146,7 @@ pub fn run() {
             messages::get_message,
             messages::mark_read,
             messages::move_message,
+            messages::delete_message,
             messages::fetch_message_body,
             messages::list_attachments,
             messages::get_attachment_bytes,

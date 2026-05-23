@@ -132,6 +132,58 @@ pub async fn move_message(
     Ok(())
 }
 
+/// Delete a message.
+///
+/// `hard = false` (soft delete): marks retention_state = 'deleted' (reversible).
+/// `hard = true` (hard delete): permanently removes the local DB record; requires
+///   `user_approved = true` to satisfy the policy engine approval gate.
+///
+/// Neither variant calls the remote provider — server-side deletion is tracked as
+/// future work (requires MailProvider::delete_message()).
+#[tauri::command]
+pub async fn delete_message(
+    message_id: String,
+    hard: bool,
+    user_approved: bool,
+    db: State<'_, Database>,
+    audit: tauri::State<'_, crate::audit::logger::AuditLogger>,
+) -> Result<(), String> {
+    use crate::policy::engine::{Action, AuthContext, PolicyEngine};
+
+    PolicyEngine::authorize(&AuthContext {
+        action: if hard {
+            Action::DeleteMessageHard
+        } else {
+            Action::DeleteMessageSoft
+        },
+        triggered_by_ai: false,
+        user_approved,
+    })
+    .map_err(|e| e.to_string())?;
+
+    if hard {
+        db.hard_delete_by_id(&message_id)
+            .map_err(|e| e.to_string())?;
+    } else {
+        db.soft_delete_by_id(&message_id)
+            .map_err(|e| e.to_string())?;
+    }
+
+    {
+        use crate::audit::logger::{ActorType, AuditEvent, EventResult};
+        let event_name = if hard {
+            "hard_delete_message"
+        } else {
+            "soft_delete_message"
+        };
+        let mut ev = AuditEvent::new(event_name, ActorType::User, EventResult::Success);
+        ev.message_ref = Some(message_id.clone());
+        let _ = audit.log(ev);
+    }
+
+    Ok(())
+}
+
 /// Fetch and parse the full MIME body of a message.
 /// Uses the on-disk .eml cache if already downloaded; otherwise fetches from the provider.
 /// Also extracts inline attachments on first parse, saves them to disk, and records them in DB.

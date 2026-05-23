@@ -63,6 +63,13 @@ export const moveMessage = (
 ): Promise<void> =>
   invoke("move_message", { accountId, messageId, targetFolder, userApproved });
 
+export const deleteMessage = (
+  messageId: string,
+  hard: boolean,
+  userApproved: boolean,
+): Promise<void> =>
+  invoke("delete_message", { messageId, hard, userApproved });
+
 // ── Sync ──────────────────────────────────────────────────────────────────────
 
 export const startSync = (accountId: string): Promise<void> =>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMessagesStore } from "@/store/messages";
-import { moveMessage, fetchMessageBody, getAttachmentBytes } from "@/api/ipc";
+import { moveMessage, deleteMessage, fetchMessageBody, getAttachmentBytes } from "@/api/ipc";
 import type { Attachment, MessageBodyResponse } from "@/types";
 
 const COMMON_FOLDERS = ["INBOX", "Sent", "Drafts", "Archive", "Spam", "Trash"];
@@ -91,10 +91,13 @@ function AttachmentPanel({ attachments }: { attachments: Attachment[] }) {
 }
 
 export function MessageDetail() {
-  const { selected, selectMessage, currentAccountId } = useMessagesStore();
+  const { selected, selectMessage, currentAccountId, fetchMessages } = useMessagesStore();
   const [targetFolder, setTargetFolder] = useState("Archive");
   const [moving, setMoving] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [confirmHardDelete, setConfirmHardDelete] = useState(false);
   const [body, setBody] = useState<{
     loading: boolean;
     data?: MessageBodyResponse;
@@ -132,6 +135,40 @@ export function MessageDetail() {
       setMoveError(String(e));
     } finally {
       setMoving(false);
+    }
+  };
+
+  const refreshAndDeselect = () => {
+    selectMessage(null);
+    if (currentAccountId) {
+      fetchMessages({ account_id: currentAccountId, unread_only: false, limit: 50, offset: 0 });
+    }
+  };
+
+  const handleTrash = async () => {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteMessage(selected.id, false, false);
+      refreshAndDeselect();
+    } catch (e) {
+      setDeleteError(String(e));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleHardDelete = async () => {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteMessage(selected.id, true, true);
+      setConfirmHardDelete(false);
+      refreshAndDeselect();
+    } catch (e) {
+      setDeleteError(String(e));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -246,6 +283,86 @@ export function MessageDetail() {
         </button>
         {moveError && <span style={{ color: "red", fontSize: "0.75rem" }}>{moveError}</span>}
       </div>
+
+      {/* Delete actions */}
+      <div style={{ marginTop: "0.5rem", display: "flex", gap: "0.5rem", alignItems: "center" }}>
+        <button
+          onClick={handleTrash}
+          disabled={deleting || moving}
+          style={{
+            fontSize: "0.8rem",
+            padding: "0.25rem 0.75rem",
+            cursor: deleting || moving ? "default" : "pointer",
+            opacity: deleting || moving ? 0.6 : 1,
+          }}
+        >
+          {deleting && !confirmHardDelete ? "Trashing…" : "Move to Trash"}
+        </button>
+        <button
+          onClick={() => { setConfirmHardDelete(true); setDeleteError(null); }}
+          disabled={deleting || moving || confirmHardDelete}
+          style={{
+            fontSize: "0.8rem",
+            padding: "0.25rem 0.75rem",
+            background: "#d32f2f",
+            color: "#fff",
+            border: "none",
+            borderRadius: 3,
+            cursor: deleting || moving || confirmHardDelete ? "default" : "pointer",
+            opacity: deleting || moving ? 0.6 : 1,
+          }}
+        >
+          Delete Permanently
+        </button>
+      </div>
+
+      {/* Hard-delete confirmation gate */}
+      {confirmHardDelete && (
+        <div
+          style={{
+            marginTop: "0.5rem",
+            padding: "0.75rem",
+            background: "#fff3e0",
+            border: "1px solid #ffb300",
+            borderRadius: 4,
+            fontSize: "0.85rem",
+          }}
+        >
+          <strong>This cannot be undone.</strong> The message will be permanently removed
+          from local storage.
+          <div style={{ marginTop: "0.5rem", display: "flex", gap: "0.5rem" }}>
+            <button
+              onClick={handleHardDelete}
+              disabled={deleting}
+              style={{
+                fontSize: "0.8rem",
+                padding: "0.25rem 0.75rem",
+                background: "#d32f2f",
+                color: "#fff",
+                border: "none",
+                borderRadius: 3,
+                cursor: deleting ? "default" : "pointer",
+                opacity: deleting ? 0.6 : 1,
+              }}
+            >
+              {deleting ? "Deleting…" : "Confirm Delete"}
+            </button>
+            <button
+              onClick={() => setConfirmHardDelete(false)}
+              disabled={deleting}
+              style={{ fontSize: "0.8rem", padding: "0.25rem 0.75rem" }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {deleteError && (
+        <div style={{ color: "red", fontSize: "0.75rem", marginTop: "0.25rem" }}>
+          {deleteError}
+        </div>
+      )}
     </article>
   );
 }
