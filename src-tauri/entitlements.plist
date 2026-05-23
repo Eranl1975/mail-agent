@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Required for app store / notarization -->
+  <key>com.apple.security.app-sandbox</key>
+  <true/>
+  <!-- Outbound network connections (OAuth, IMAP, SMTP, HTTP API) -->
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <!-- Read/write to app-scoped files (local email cache, DB) -->
+  <key>com.apple.security.files.user-selected.read-write</key>
+  <true/>
+  <!-- Audio input for voice recording (Milestone D) -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+  <!-- OS keychain access for credential storage -->
+  <key>keychain-access-groups</key>
+  <array>
+    <string>$(AppIdentifierPrefix)app.mailAgent.desktop</string>
+  </array>
+</dict>
+</plist>

@@ -1,0 +1,80 @@
+# Changelog
+
+All notable changes to Mail Agent are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [Unreleased]
+
+---
+
+## [0.1.0] — 2026-05-23
+
+### Added
+
+#### Core infrastructure (Milestone A)
+- Tauri v2 application skeleton with secure IPC surface
+- SQLCipher-encrypted local database with 7-table schema (accounts, messages, attachments, folders, rules, settings, audit_log)
+- OS-keychain credential store via `keyring` (Windows DPAPI / macOS Keychain / Linux Secret Service)
+- HMAC-signed JSONL audit log — tamper-evident, append-only
+- Per-action policy engine: prompt-injection protection + human-in-the-loop approval gate
+- AES-256-GCM envelope encryption for sensitive fields
+
+#### Email providers (Milestone B)
+- Gmail OAuth2 PKCE flow — loopback redirect, system browser via tauri-plugin-shell
+- Microsoft Graph OAuth2 PKCE flow
+- IMAP/TLS provider with async-imap + tokio-rustls (rustls-only, no OpenSSL)
+- SMTP via lettre with rustls (no native TLS)
+- Delta sync: incremental fetch, deduplicated by message-ID
+
+#### Mail processing (Milestone C)
+- .eml download with SHA-256 content-hash integrity check
+- MIME attachment extraction with safe filename sanitisation (path-traversal prevention)
+- 50 MB per-attachment cap
+- Taxonomy routing via configurable rule engine
+
+#### Voice drafts (Milestone D)
+- Audio recording via cpal (system default device)
+- OpenAI Whisper transcription stub (whisper cargo feature, off by default)
+- AI draft generation + human approval gate before send
+
+#### Classification engine (Milestone H)
+- Rules-first classifier: Sender / Domain / Recipient / SubjectRegex / AttachmentExt / Keyword / Label / Exclusion / Priority rule types
+- Priority ordering (lower value wins); first-match semantics
+- ReDoS protection: pattern ≤512 chars, subject truncated to 1024 bytes
+- AI pass recommended when no rule matches
+
+#### Message body (Milestone G)
+- Lazy MIME fetch on message select — on-disk .eml cache
+- HTML body rendered in sandboxed `<iframe srcdoc>` (no scripts, no forms, no same-origin)
+- Plain-text fallback in `<pre>`
+- Attachment panel with in-browser download (Blob URL, no file-path exposure)
+
+#### Sync & export (Milestone F)
+- Configurable sync interval (minimum 60 s) with quiet-hours suppression
+- TSV export with per-account scoping and human approval gate
+
+#### CI/CD (Milestones E + K)
+- GitHub Actions: cargo fmt, clippy (-D warnings), test, cargo-audit (--deny vulnerability), cargo-deny, gitleaks, npm audit
+- 3-platform matrix: ubuntu-22.04, windows-latest, macos-latest
+- Release pipeline: multi-platform Tauri builds + SBOM (syft/SPDX-JSON)
+- 56 unit tests: policy engine (21), classification rules (22), safe_filename (13)
+
+### Security
+
+- All sensitive logic in Rust core; renderer has no FS/network/secret access
+- CSP: `default-src 'self'`; `frame-src 'none'`; `object-src 'none'`; `form-action 'none'`
+- AI content never triggers irreversible actions (policy engine blocks at middleware layer)
+- rustls throughout — no native TLS, no OpenSSL (enforced by cargo-deny)
+- Known CVEs RUSTSEC-2026-0049/0098/0099/0104 in `rustls-webpki 0.101` (lettre transitive dep, no fix available upstream); documented in `deny.toml`
+
+### Known limitations
+
+- Voice ASR requires opt-in `whisper` cargo feature (off by default)
+- Gmail and Microsoft providers require OAuth app registration by the operator
+- Tauri updater not yet activated — see `docs/updater-setup.md` for one-time key generation
+
+[Unreleased]: https://github.com/Eranl1975/mail-agent/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Eranl1975/mail-agent/releases/tag/v0.1.0

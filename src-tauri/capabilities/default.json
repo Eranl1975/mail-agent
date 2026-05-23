@@ -12,6 +12,7 @@
     "mail-agent:allow-voice",
     "mail-agent:allow-export",
     "mail-agent:allow-settings",
-    "notification:default"
+    "notification:default",
+    "updater:default"
   ]
 }

@@ -58,7 +58,9 @@
     "macOS": {
       "minimumSystemVersion": "10.15",
       "signingIdentity": null,
-      "entitlements": null
+      "entitlements": "entitlements.plist",
+      "frameworks": [],
+      "exceptionDomain": ""
     },
     "windows": {
       "digestAlgorithm": "sha256",
@@ -74,7 +76,12 @@
       "open": true
     },
     "updater": {
-      "active": false
+      "active": false,
+      "dialog": true,
+      "endpoints": [
+        "https://github.com/Eranl1975/mail-agent/releases/latest/download/latest.json"
+      ],
+      "pubkey": "__REPLACE_WITH_OUTPUT_OF_cargo_tauri_signer_generate__"
     }
   }
 }
