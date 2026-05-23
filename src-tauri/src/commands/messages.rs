@@ -19,6 +19,8 @@ pub struct ListMessagesRequest {
     pub folder: Option<String>,
     pub classification: Option<String>,
     pub unread_only: bool,
+    /// Free-text search across from_addr and subject (LIKE, case-insensitive).
+    pub search: Option<String>,
     pub limit: u32,
     pub offset: u32,
 }
@@ -34,6 +36,7 @@ pub async fn list_messages(
         folder: req.folder,
         classification: req.classification,
         unread_only: req.unread_only,
+        search: req.search,
         limit: req.limit,
         offset: req.offset,
     })

@@ -63,6 +63,8 @@ pub struct MessageQuery {
     pub folder: Option<String>,
     pub classification: Option<String>,
     pub unread_only: bool,
+    /// Free-text search: matches against from_addr and subject (case-insensitive LIKE).
+    pub search: Option<String>,
     pub limit: u32,
     pub offset: u32,
 }
@@ -135,6 +137,14 @@ impl Database {
         }
         if query.unread_only {
             conditions.push("is_read = 0".to_owned());
+        }
+        if let Some(q) = &query.search {
+            let pattern = format!("%{}%", q.replace('%', "\\%").replace('_', "\\_"));
+            conditions.push(
+                "(from_addr LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\')".to_owned(),
+            );
+            vals.push(Box::new(pattern.clone()));
+            vals.push(Box::new(pattern));
         }
 
         let sql = format!(

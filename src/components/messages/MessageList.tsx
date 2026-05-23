@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useMessagesStore } from "@/store/messages";
 import { useAccountsStore } from "@/store/accounts";
 
@@ -13,9 +13,13 @@ export function MessageList() {
     setCurrentAccount,
     syncing,
     syncAccount,
+    fetchMessages,
   } = useMessagesStore();
   const accounts = useAccountsStore((s) => s.accounts);
-  const unreadCount = messages.filter((m) => !m.is_read).length;
+
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [unreadOnly, setUnreadOnly] = useState(false);
 
   // Auto-select the first account on mount
   useEffect(() => {
@@ -23,6 +27,27 @@ export function MessageList() {
       setCurrentAccount(accounts[0].id);
     }
   }, [accounts, currentAccountId, setCurrentAccount]);
+
+  // Debounce search input (300 ms)
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchInput), 300);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  // Re-fetch whenever account, search query, or unread filter changes
+  useEffect(() => {
+    if (currentAccountId) {
+      fetchMessages({
+        account_id: currentAccountId,
+        unread_only: unreadOnly,
+        search: debouncedSearch || undefined,
+        limit: 50,
+        offset: 0,
+      });
+    }
+  }, [currentAccountId, debouncedSearch, unreadOnly, fetchMessages]);
+
+  const unreadCount = messages.filter((m) => !m.is_read).length;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
@@ -77,13 +102,61 @@ export function MessageList() {
         </button>
       </div>
 
+      {/* Filter bar: search + unread toggle */}
+      <div
+        style={{
+          display: "flex",
+          gap: "0.5rem",
+          padding: "0.4rem 0.5rem",
+          borderBottom: "1px solid #e0e0e0",
+          alignItems: "center",
+          background: "#fafafa",
+        }}
+      >
+        <input
+          type="search"
+          placeholder="Search from / subject…"
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          disabled={!currentAccountId}
+          style={{
+            flex: 1,
+            fontSize: "0.8rem",
+            padding: "0.25rem 0.5rem",
+            border: "1px solid #ccc",
+            borderRadius: 3,
+          }}
+        />
+        <label
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "0.25rem",
+            fontSize: "0.75rem",
+            color: "#555",
+            cursor: "pointer",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={unreadOnly}
+            onChange={(e) => setUnreadOnly(e.target.checked)}
+            disabled={!currentAccountId}
+          />
+          Unread only
+        </label>
+      </div>
+
       {/* Message list body */}
       <div style={{ flex: 1, overflowY: "auto" }}>
         {loading && <div style={{ padding: "1rem", color: "#888" }}>Loading messages…</div>}
         {error && <div style={{ padding: "1rem", color: "red" }}>Error: {error}</div>}
         {!loading && !error && messages.length === 0 && (
           <div style={{ padding: "1rem", color: "#888" }}>
-            No messages — click Sync to fetch.
+            {debouncedSearch || unreadOnly
+              ? "No messages match the current filter."
+              : "No messages — click Sync to fetch."}
           </div>
         )}
         <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>

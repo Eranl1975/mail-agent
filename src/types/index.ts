@@ -60,6 +60,8 @@ export interface ListMessagesRequest {
   folder?: string;
   classification?: string;
   unread_only: boolean;
+  /** Free-text search across from_addr and subject. */
+  search?: string;
   limit: number;
   offset: number;
 }
