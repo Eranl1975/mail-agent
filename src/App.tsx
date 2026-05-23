@@ -5,6 +5,7 @@ import { AccountList } from "@/components/accounts/AccountList";
 import { AddAccountModal } from "@/components/accounts/AddAccountModal";
 import { MessageList } from "@/components/messages/MessageList";
 import { MessageDetail } from "@/components/messages/MessageDetail";
+import { ComposeModal } from "@/components/messages/ComposeModal";
 import { VoiceReply } from "@/components/voice/VoiceReply";
 import { SettingsPage } from "@/components/settings/SettingsPage";
 
@@ -13,6 +14,7 @@ type View = "inbox" | "settings";
 export function App() {
   const [view, setView] = useState<View>("inbox");
   const [showAddAccount, setShowAddAccount] = useState(false);
+  const [showCompose, setShowCompose] = useState(false);
   const [showVoiceReply, setShowVoiceReply] = useState(false);
   const setupSyncListener = useMessagesStore((s) => s.setupSyncListener);
 
@@ -71,12 +73,20 @@ export function App() {
         >
           <div style={{ padding: "0.5rem 0.75rem", borderBottom: "1px solid #eee", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <span style={{ fontWeight: 700, fontSize: "0.9rem" }}>Messages</span>
-            <button
-              onClick={() => setShowVoiceReply(true)}
-              style={{ fontSize: "0.75rem", background: "#1976d2", color: "#fff", border: "none", borderRadius: 4, padding: "0.25rem 0.5rem", cursor: "pointer" }}
-            >
-              Voice Reply
-            </button>
+            <div style={{ display: "flex", gap: "0.4rem" }}>
+              <button
+                onClick={() => setShowCompose(true)}
+                style={{ fontSize: "0.75rem", background: "#388e3c", color: "#fff", border: "none", borderRadius: 4, padding: "0.25rem 0.5rem", cursor: "pointer" }}
+              >
+                Compose
+              </button>
+              <button
+                onClick={() => setShowVoiceReply(true)}
+                style={{ fontSize: "0.75rem", background: "#1976d2", color: "#fff", border: "none", borderRadius: 4, padding: "0.25rem 0.5rem", cursor: "pointer" }}
+              >
+                Voice Reply
+              </button>
+            </div>
           </div>
           <MessageList />
         </div>
@@ -97,6 +107,9 @@ export function App() {
       <Shell sidebar={sidebar} main={main} />
       {showAddAccount && (
         <AddAccountModal onClose={() => setShowAddAccount(false)} />
+      )}
+      {showCompose && (
+        <ComposeModal onClose={() => setShowCompose(false)} />
       )}
     </>
   );
