@@ -3,13 +3,41 @@
 
 # ── Advisories ────────────────────────────────────────────────────────────────
 [advisories]
-# Known-unfixable CVEs in lettre 0.11 → rustls-webpki 0.101.
-# lettre 0.12 has not been released; remove these entries when it is.
+# All entries below are advisories in transitive dependencies we do not own.
+# Each is tracked; it will be removed when the upstream crate is updated.
 ignore = [
-    "RUSTSEC-2026-0049",
-    "RUSTSEC-2026-0098",
-    "RUSTSEC-2026-0099",
-    "RUSTSEC-2026-0104",
+    # ── quick-xml (tauri-plugin-notification → notify-rust → tauri-winrt-notification,
+    #              tauri → plist)
+    # Fix: quick-xml >=0.41.0; waiting on Tauri upstream.
+    "RUSTSEC-2026-0194",  # quadratic duplicate-attribute check
+    "RUSTSEC-2026-0195",  # unbounded namespace-declaration allocation
+
+    # ── gtk-rs GTK3 bindings — unmaintained (tauri → wry → tao / libappindicator)
+    # Fix: Tauri upstream tracking issue for GTK4 migration.
+    "RUSTSEC-2024-0411",
+    "RUSTSEC-2024-0412",
+    "RUSTSEC-2024-0413",
+    "RUSTSEC-2024-0414",
+    "RUSTSEC-2024-0415",
+    "RUSTSEC-2024-0416",
+    "RUSTSEC-2024-0417",
+    "RUSTSEC-2024-0418",
+    "RUSTSEC-2024-0419",
+    "RUSTSEC-2024-0420",
+
+    # ── proc-macro-error v1 — unmaintained (glib-macros → gtk3 → Tauri Linux stack)
+    "RUSTSEC-2024-0370",
+
+    # ── Error::downcast_mut() unsoundness — transitive via Tauri
+    "RUSTSEC-2026-0190",
+
+    # ── unic-* crates — unmaintained (tauri-utils → urlpattern → unic-*)
+    # Fix: waiting on Tauri upstream to replace urlpattern.
+    "RUSTSEC-2025-0075",  # unic-char-range
+    "RUSTSEC-2025-0080",  # unic-common
+    "RUSTSEC-2025-0081",  # unic-char-property
+    "RUSTSEC-2025-0098",  # unic-ucd-version
+    "RUSTSEC-2025-0100",  # unic-ucd-ident
 ]
 
 # ── Licenses ─────────────────────────────────────────────────────────────────
@@ -21,14 +49,14 @@ allow = [
     "ISC",
     "BSD-2-Clause",
     "BSD-3-Clause",
-    "Unicode-DFS-2016",
+    "0BSD",                   # mailparse, quoted_printable
     "Unicode-3.0",
     "MPL-2.0",
     "Zlib",
     "CC0-1.0",
     "Unlicense",
-    "OpenSSL",
-    "AGPL-3.0",
+    "AGPL-3.0-only",          # this project
+    "CDLA-Permissive-2.0",    # webpki-roots / webpki-root-certs (Mozilla CA bundle)
 ]
 
 # ── Banned crates ─────────────────────────────────────────────────────────────
@@ -37,7 +65,7 @@ allow = [
 multiple-versions = "warn"
 wildcards = "allow"
 deny = [
-    # Require rustls throughout — no native TLS or OpenSSL
+    # Require rustls throughout — no native TLS or OpenSSL for networking
     { name = "native-tls" },
     { name = "openssl" },
     { name = "openssl-sys" },

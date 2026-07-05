@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
 description = "Secure Desktop Email Agent — local-first, no telemetry"
-license = "AGPL-3.0"
+license = "AGPL-3.0-only"
 
 [lib]
 name = "mail_agent_lib"
@@ -40,8 +40,6 @@ keyring = "3"
 # HTTP (rustls only — no native TLS, no OpenSSL)
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], default-features = false }
 
-# OAuth2 PKCE
-oauth2 = "4"
 
 # Encryption
 aes-gcm = "0.10"
