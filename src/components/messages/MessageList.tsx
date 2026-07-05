@@ -61,6 +61,7 @@ export function MessageList() {
     unread_only: unreadOnly,
     search: debouncedSearch || undefined,
     limit: PAGE_SIZE,
+    offset: 0,
   };
 
   const unreadCount = messages.filter((m) => !m.is_read).length;

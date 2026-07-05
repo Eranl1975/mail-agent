@@ -28,13 +28,13 @@ export function App() {
       <nav style={{ padding: "0.75rem" }}>
         <button
           onClick={() => setView("inbox")}
-          style={{ display: "block", width: "100%", textAlign: "left", marginBottom: 4, fontWeight: view === "inbox" ? 700 : 400, background: "none", border: "none", cursor: "pointer", padding: "0.3rem 0.5rem", borderRadius: 4, background: view === "inbox" ? "#e8f0fe" : "none" }}
+          style={{ display: "block", width: "100%", textAlign: "left", marginBottom: 4, fontWeight: view === "inbox" ? 700 : 400, border: "none", cursor: "pointer", padding: "0.3rem 0.5rem", borderRadius: 4, background: view === "inbox" ? "#e8f0fe" : "none" }}
         >
           Inbox
         </button>
         <button
           onClick={() => setView("settings")}
-          style={{ display: "block", width: "100%", textAlign: "left", fontWeight: view === "settings" ? 700 : 400, background: "none", border: "none", cursor: "pointer", padding: "0.3rem 0.5rem", borderRadius: 4, background: view === "settings" ? "#e8f0fe" : "none" }}
+          style={{ display: "block", width: "100%", textAlign: "left", fontWeight: view === "settings" ? 700 : 400, border: "none", cursor: "pointer", padding: "0.3rem 0.5rem", borderRadius: 4, background: view === "settings" ? "#e8f0fe" : "none" }}
         >
           Settings
         </button>

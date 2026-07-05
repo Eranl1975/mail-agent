@@ -282,7 +282,7 @@ export function MessageDetail() {
       )}
       {!body.loading && body.data?.html && (
         <iframe
-          srcdoc={body.data.html}
+          srcDoc={body.data.html}
           sandbox=""
           style={{ border: "1px solid #e0e0e0", borderRadius: 4, width: "100%", height: 500 }}
           title="Message body"
@@ -448,5 +448,6 @@ export function MessageDetail() {
         </div>
       )}
     </article>
+    </>
   );
 }

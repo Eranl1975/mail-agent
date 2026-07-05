@@ -244,7 +244,7 @@ fn insert_account_with_id(
     id: &str,
     req: &crate::storage::accounts::NewAccount,
 ) -> AppResult<()> {
-    db.conn.execute(
+    db.lock().execute(
         "INSERT INTO accounts(id, provider, alias, credential_ref) VALUES (?1, ?2, ?3, ?4)",
         rusqlite::params![id, req.provider, req.alias, req.credential_ref],
     )?;

@@ -52,6 +52,7 @@ pub async fn export_messages(
             folder: req.folder.clone(),
             classification: None,
             unread_only: false,
+            search: None,
             limit: 10_000,
             offset: 0,
         })

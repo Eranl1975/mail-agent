@@ -145,7 +145,7 @@ fn bytes_to_str(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
-fn addr_to_string(addr: &async_imap::types::Address) -> Option<String> {
+fn addr_to_string(addr: &async_imap::imap_proto::types::Address<'_>) -> Option<String> {
     let mailbox = addr.mailbox.as_deref().map(bytes_to_str)?;
     let host = addr.host.as_deref().map(bytes_to_str)?;
     Some(format!("{mailbox}@{host}"))
@@ -319,31 +319,33 @@ impl MailProvider for ImapProvider {
                 message: format!("SELECT INBOX: {e}"),
             })?;
 
-        let mut stream = session
-            .uid_fetch(provider_msg_id, "BODY.PEEK[] INTERNALDATE")
-            .await
-            .map_err(|e| AppError::Provider {
-                provider: "imap".into(),
-                message: format!("UID FETCH body: {e}"),
-            })?;
-
-        let fetch = stream
-            .next()
-            .await
-            .ok_or_else(|| AppError::Provider {
-                provider: "imap".into(),
-                message: format!("UID {provider_msg_id} not found"),
-            })?
-            .map_err(|e| AppError::Provider {
-                provider: "imap".into(),
-                message: format!("UID FETCH body item: {e}"),
-            })?;
-
-        let raw_mime = fetch.body().unwrap_or(&[]).to_vec();
-        let date_received = fetch
-            .internal_date()
-            .map(|d| d.to_rfc3339())
-            .unwrap_or_default();
+        let (raw_mime, date_received) = {
+            let mut stream = session
+                .uid_fetch(provider_msg_id, "BODY.PEEK[] INTERNALDATE")
+                .await
+                .map_err(|e| AppError::Provider {
+                    provider: "imap".into(),
+                    message: format!("UID FETCH body: {e}"),
+                })?;
+            let fetch = stream
+                .next()
+                .await
+                .ok_or_else(|| AppError::Provider {
+                    provider: "imap".into(),
+                    message: format!("UID {provider_msg_id} not found"),
+                })?
+                .map_err(|e| AppError::Provider {
+                    provider: "imap".into(),
+                    message: format!("UID FETCH body item: {e}"),
+                })?;
+            let raw_mime = fetch.body().unwrap_or(&[]).to_vec();
+            let date_received = fetch
+                .internal_date()
+                .map(|d| d.to_rfc3339())
+                .unwrap_or_default();
+            (raw_mime, date_received)
+            // stream drops here, releasing mutable borrow on session
+        };
 
         let _ = session.logout().await;
 
@@ -372,27 +374,28 @@ impl MailProvider for ImapProvider {
             })?;
 
         let query = format!("BODY.PEEK[{attachment_id}]");
-        let mut stream = session
-            .uid_fetch(provider_msg_id, query.as_str())
-            .await
-            .map_err(|e| AppError::Provider {
-                provider: "imap".into(),
-                message: format!("UID FETCH attachment: {e}"),
-            })?;
-
-        let fetch = stream
-            .next()
-            .await
-            .ok_or_else(|| AppError::Provider {
-                provider: "imap".into(),
-                message: "attachment fetch returned no result".into(),
-            })?
-            .map_err(|e| AppError::Provider {
-                provider: "imap".into(),
-                message: format!("attachment FETCH: {e}"),
-            })?;
-
-        let data = fetch.body().unwrap_or(&[]).to_vec();
+        let data = {
+            let mut stream = session
+                .uid_fetch(provider_msg_id, query.as_str())
+                .await
+                .map_err(|e| AppError::Provider {
+                    provider: "imap".into(),
+                    message: format!("UID FETCH attachment: {e}"),
+                })?;
+            let fetch = stream
+                .next()
+                .await
+                .ok_or_else(|| AppError::Provider {
+                    provider: "imap".into(),
+                    message: "attachment fetch returned no result".into(),
+                })?
+                .map_err(|e| AppError::Provider {
+                    provider: "imap".into(),
+                    message: format!("attachment FETCH: {e}"),
+                })?;
+            fetch.body().unwrap_or(&[]).to_vec()
+            // stream drops here, releasing mutable borrow on session
+        };
         let _ = session.logout().await;
         Ok(data)
     }
@@ -486,20 +489,27 @@ impl MailProvider for ImapProvider {
                 message: format!("UID COPY to {target_folder}: {e}"),
             })?;
 
-        let mut store_stream = session
-            .uid_store(provider_msg_id, "+FLAGS (\\Deleted)")
-            .await
-            .map_err(|e| AppError::Provider {
-                provider: "imap".into(),
-                message: format!("UID STORE \\Deleted: {e}"),
-            })?;
-        while store_stream.next().await.is_some() {}
+        {
+            let mut store_stream = session
+                .uid_store(provider_msg_id, "+FLAGS (\\Deleted)")
+                .await
+                .map_err(|e| AppError::Provider {
+                    provider: "imap".into(),
+                    message: format!("UID STORE \\Deleted: {e}"),
+                })?;
+            while store_stream.next().await.is_some() {}
+            // store_stream drops here, releasing borrow on session
+        }
 
-        let mut expunge_stream = session.expunge().await.map_err(|e| AppError::Provider {
-            provider: "imap".into(),
-            message: format!("EXPUNGE: {e}"),
-        })?;
-        while expunge_stream.next().await.is_some() {}
+        {
+            let expunge_stream = session.expunge().await.map_err(|e| AppError::Provider {
+                provider: "imap".into(),
+                message: format!("EXPUNGE: {e}"),
+            })?;
+            let mut expunge_stream = Box::pin(expunge_stream);
+            while expunge_stream.next().await.is_some() {}
+            // expunge_stream drops here
+        }
 
         let _ = session.logout().await;
         Ok(())

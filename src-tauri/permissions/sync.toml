@@ -1,0 +1,4 @@
+[[set]]
+identifier = "allow-sync"
+description = "Allow sync commands"
+permissions = ["allow-start-sync", "allow-sync-status"]

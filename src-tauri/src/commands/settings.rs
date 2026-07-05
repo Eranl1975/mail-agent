@@ -68,8 +68,8 @@ pub async fn update_setting(
     // Serialize value as JSON and store (value is already typed, e.g. bool / number / string)
     let json_str = serde_json::to_string(&value).map_err(|e| e.to_string())?;
 
-    // Use db.conn directly to avoid the double-encoding issue in the set_setting helper
-    db.conn
+    // Use db.lock() directly to avoid the double-encoding issue in the set_setting helper
+    db.lock()
         .execute(
             "INSERT INTO settings(key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value,

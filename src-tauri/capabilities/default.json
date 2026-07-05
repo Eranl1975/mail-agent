@@ -6,12 +6,12 @@
   "permissions": [
     "core:default",
     "shell:allow-open",
-    "mail-agent:allow-accounts",
-    "mail-agent:allow-messages",
-    "mail-agent:allow-sync",
-    "mail-agent:allow-voice",
-    "mail-agent:allow-export",
-    "mail-agent:allow-settings",
+    "allow-accounts",
+    "allow-messages",
+    "allow-sync",
+    "allow-voice",
+    "allow-export",
+    "allow-settings",
     "notification:default",
     "updater:default"
   ]

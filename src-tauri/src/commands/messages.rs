@@ -1,6 +1,6 @@
 /// IPC commands for message read/move/attachments.
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::storage::{db::Database, messages::Message};
 

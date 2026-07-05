@@ -75,7 +75,8 @@ impl Database {
         let to_json = serde_json::to_string(&msg.to_addrs).unwrap_or_default();
         let cc_json = serde_json::to_string(&msg.cc_addrs).unwrap_or_default();
 
-        self.conn.execute(
+        let conn = self.lock();
+        conn.execute(
             "INSERT INTO messages(id, account_id, provider, provider_msg_id, conversation_id, folder, from_addr, to_addrs, cc_addrs, subject, date_sent, date_received)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT(account_id, provider_msg_id) DO UPDATE SET
@@ -89,7 +90,7 @@ impl Database {
             ],
         )?;
         // Return the actual ID (may differ if conflict)
-        let actual_id: String = self.conn.query_row(
+        let actual_id: String = conn.query_row(
             "SELECT id FROM messages WHERE account_id = ?1 AND provider_msg_id = ?2",
             params![msg.account_id, msg.provider_msg_id],
             |r| r.get(0),
@@ -98,7 +99,8 @@ impl Database {
     }
 
     pub fn set_message_eml(&self, id: &str, eml_path: &str, content_hash: &str) -> AppResult<()> {
-        self.conn.execute(
+        let conn = self.lock();
+        conn.execute(
             "UPDATE messages SET eml_path = ?1, content_hash = ?2 WHERE id = ?3",
             params![eml_path, content_hash, id],
         )?;
@@ -112,7 +114,8 @@ impl Database {
         urgency: Option<&str>,
         action_needed: bool,
     ) -> AppResult<()> {
-        self.conn.execute(
+        let conn = self.lock();
+        conn.execute(
             "UPDATE messages SET classification = ?1, urgency = ?2, action_needed = ?3 WHERE id = ?4",
             params![classification, urgency, action_needed as i64, id],
         )?;
@@ -158,7 +161,8 @@ impl Database {
         vals.push(Box::new(query.limit as i64));
         vals.push(Box::new(query.offset as i64));
 
-        let mut stmt = self.conn.prepare(&sql)?;
+        let conn = self.lock();
+        let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(
             rusqlite::params_from_iter(vals.iter().map(|v| v.as_ref())),
             row_to_message,
@@ -167,7 +171,8 @@ impl Database {
     }
 
     pub fn get_message_by_id(&self, id: &str) -> AppResult<Option<Message>> {
-        let mut stmt = self.conn.prepare(
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
             "SELECT id, account_id, provider, provider_msg_id, conversation_id, folder,
                     from_addr, to_addrs, cc_addrs, subject, date_sent, date_received,
                     classification, urgency, action_needed, retention_state, eml_path,
@@ -183,7 +188,8 @@ impl Database {
     }
 
     pub fn soft_delete_message(&self, account_id: &str, provider_msg_id: &str) -> AppResult<()> {
-        self.conn.execute(
+        let conn = self.lock();
+        conn.execute(
             "UPDATE messages SET retention_state = 'deleted'
              WHERE account_id = ?1 AND provider_msg_id = ?2",
             params![account_id, provider_msg_id],
@@ -193,7 +199,8 @@ impl Database {
 
     /// Soft-delete a message by local UUID (moves to Trash; reversible).
     pub fn soft_delete_by_id(&self, id: &str) -> AppResult<()> {
-        self.conn.execute(
+        let conn = self.lock();
+        conn.execute(
             "UPDATE messages SET retention_state = 'deleted' WHERE id = ?1",
             params![id],
         )?;
@@ -201,24 +208,22 @@ impl Database {
     }
 
     /// Permanently remove a message and its attachment records from local storage.
-    /// NOTE: does not call the server-side provider — actual mailbox deletion requires
-    /// implementing MailProvider::delete_message() per provider (future work).
     pub fn hard_delete_by_id(&self, id: &str) -> AppResult<()> {
-        self.conn
-            .execute("DELETE FROM attachments WHERE message_id = ?1", params![id])?;
-        self.conn
-            .execute("DELETE FROM messages WHERE id = ?1", params![id])?;
+        let conn = self.lock();
+        conn.execute("DELETE FROM attachments WHERE message_id = ?1", params![id])?;
+        conn.execute("DELETE FROM messages WHERE id = ?1", params![id])?;
         Ok(())
     }
 
     pub fn mark_message_read(&self, id: &str) -> AppResult<()> {
-        self.conn
-            .execute("UPDATE messages SET is_read = 1 WHERE id = ?1", params![id])?;
+        let conn = self.lock();
+        conn.execute("UPDATE messages SET is_read = 1 WHERE id = ?1", params![id])?;
         Ok(())
     }
 
     pub fn update_message_folder(&self, id: &str, folder: &str) -> AppResult<()> {
-        self.conn.execute(
+        let conn = self.lock();
+        conn.execute(
             "UPDATE messages SET folder = ?1 WHERE id = ?2",
             params![folder, id],
         )?;
@@ -226,7 +231,8 @@ impl Database {
     }
 
     pub fn insert_attachment(&self, msg_id: &str, att: &Attachment) -> AppResult<()> {
-        self.conn.execute(
+        let conn = self.lock();
+        conn.execute(
             "INSERT OR IGNORE INTO attachments(id, message_id, filename, mime_type, size_bytes, local_path, checksum, downloaded)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
@@ -238,7 +244,8 @@ impl Database {
     }
 
     pub fn get_attachment_by_id(&self, id: &str) -> AppResult<Option<Attachment>> {
-        let mut stmt = self.conn.prepare(
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
             "SELECT id, message_id, filename, mime_type, size_bytes, local_path, checksum, downloaded
              FROM attachments WHERE id = ?1",
         )?;
@@ -260,7 +267,8 @@ impl Database {
     }
 
     pub fn get_attachments_for_message(&self, msg_id: &str) -> AppResult<Vec<Attachment>> {
-        let mut stmt = self.conn.prepare(
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
             "SELECT id, message_id, filename, mime_type, size_bytes, local_path, checksum, downloaded
              FROM attachments WHERE message_id = ?1",
         )?;

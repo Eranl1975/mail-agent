@@ -1,0 +1,13 @@
+[[set]]
+identifier = "allow-messages"
+description = "Allow message read and management commands"
+permissions = [
+  "allow-list-messages",
+  "allow-get-message",
+  "allow-mark-read",
+  "allow-move-message",
+  "allow-delete-message",
+  "allow-fetch-message-body",
+  "allow-list-attachments",
+  "allow-get-attachment-bytes",
+]

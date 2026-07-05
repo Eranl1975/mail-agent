@@ -1,0 +1,4 @@
+[[set]]
+identifier = "allow-settings"
+description = "Allow settings read and write commands"
+permissions = ["allow-get-settings", "allow-update-setting"]

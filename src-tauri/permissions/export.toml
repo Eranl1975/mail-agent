@@ -1,0 +1,4 @@
+[[set]]
+identifier = "allow-export"
+description = "Allow message export commands"
+permissions = ["allow-export-messages"]

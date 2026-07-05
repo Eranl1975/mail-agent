@@ -2,7 +2,7 @@
 /// A taxonomy is a tree of folder paths that messages are routed into.
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TaxonomyPreset {
     pub id: &'static str,
     pub name: &'static str,

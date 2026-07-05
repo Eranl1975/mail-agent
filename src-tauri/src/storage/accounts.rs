@@ -28,18 +28,20 @@ pub struct NewAccount {
 impl Database {
     pub fn insert_account(&self, req: &NewAccount) -> AppResult<Account> {
         let id = Uuid::new_v4().to_string();
-        self.conn
-            .execute(
+        let conn = self.lock();
+        conn.execute(
                 "INSERT INTO accounts(id, provider, alias, credential_ref) VALUES (?1, ?2, ?3, ?4)",
                 params![id, req.provider, req.alias, req.credential_ref],
             )
             .map_err(AppError::from)?;
+        drop(conn);
         self.get_account(&id)?
             .ok_or_else(|| AppError::Internal("account insert returned no row".into()))
     }
 
     pub fn get_account(&self, id: &str) -> AppResult<Option<Account>> {
-        let mut stmt = self.conn.prepare(
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
             "SELECT id, provider, alias, credential_ref, sync_state, enabled, created_at, updated_at
              FROM accounts WHERE id = ?1",
         )?;
@@ -52,7 +54,8 @@ impl Database {
     }
 
     pub fn list_accounts(&self) -> AppResult<Vec<Account>> {
-        let mut stmt = self.conn.prepare(
+        let conn = self.lock();
+        let mut stmt = conn.prepare(
             "SELECT id, provider, alias, credential_ref, sync_state, enabled, created_at, updated_at
              FROM accounts ORDER BY created_at ASC",
         )?;
@@ -61,15 +64,16 @@ impl Database {
     }
 
     pub fn delete_account(&self, id: &str) -> AppResult<()> {
-        self.conn
-            .execute("DELETE FROM accounts WHERE id = ?1", params![id])?;
+        let conn = self.lock();
+        conn.execute("DELETE FROM accounts WHERE id = ?1", params![id])?;
         Ok(())
     }
 
     pub fn update_sync_state(&self, id: &str, sync_state: &serde_json::Value) -> AppResult<()> {
         let state_str =
             serde_json::to_string(sync_state).map_err(|e| AppError::Internal(e.to_string()))?;
-        self.conn.execute(
+        let conn = self.lock();
+        conn.execute(
             "UPDATE accounts SET sync_state = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?2",
             params![state_str, id],
         )?;
@@ -79,8 +83,8 @@ impl Database {
     // ── Settings helpers ──────────────────────────────────────────────────────
 
     pub fn get_setting(&self, key: &str) -> Option<String> {
-        self.conn
-            .query_row(
+        let conn = self.lock();
+        conn.query_row(
                 "SELECT value FROM settings WHERE key = ?1",
                 params![key],
                 |row| row.get::<_, String>(0),
@@ -95,7 +99,8 @@ impl Database {
     pub fn set_setting(&self, key: &str, value: &str) -> AppResult<()> {
         let json_value =
             serde_json::to_string(value).map_err(|e| AppError::Internal(e.to_string()))?;
-        self.conn.execute(
+        let conn = self.lock();
+        conn.execute(
             "INSERT INTO settings(key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value,
              updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
@@ -125,48 +130,42 @@ impl Database {
             i64,
         );
 
+        let conn = self.lock();
+
+        // Use a helper closure to avoid E0597 borrow-checker limitations with if/else + collect
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Row> {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+            ))
+        };
+
         let rows: Vec<Row> = if let Some(acc_id) = account_id {
-            let mut stmt = self.conn.prepare(
+            let mut stmt = conn.prepare(
                 "SELECT id, rule_type, pattern, target_folder, urgency_override,
                         action_flag, priority, enabled
                  FROM classification_rules
                  WHERE account_id IS NULL OR account_id = ?1
                  ORDER BY priority ASC",
             )?;
-            stmt.query_map(params![acc_id], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<_>>()?
+            let mapped = stmt.query_map(params![acc_id], map_row)?;
+            mapped.collect::<rusqlite::Result<Vec<Row>>>()?
         } else {
-            let mut stmt = self.conn.prepare(
+            let mut stmt = conn.prepare(
                 "SELECT id, rule_type, pattern, target_folder, urgency_override,
                         action_flag, priority, enabled
                  FROM classification_rules
                  WHERE account_id IS NULL
                  ORDER BY priority ASC",
             )?;
-            stmt.query_map([], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                ))
-            })?
-            .collect::<rusqlite::Result<_>>()?
+            let mapped = stmt.query_map([], map_row)?;
+            mapped.collect::<rusqlite::Result<Vec<Row>>>()?
         };
 
         rows.into_iter()

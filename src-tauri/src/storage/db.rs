@@ -2,6 +2,7 @@
 /// The encryption key is retrieved from the OS secret store and never held longer than needed.
 use rusqlite::{params, Connection};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use tracing::info;
 
 use crate::error::{AppError, AppResult};
@@ -9,8 +10,13 @@ use crate::secrets::SecretStore;
 use crate::storage::schema::MIGRATIONS;
 
 pub struct Database {
-    pub conn: Connection,
+    conn: Mutex<Connection>,
 }
+
+// Tauri requires managed state to be Send + Sync.
+// Connection is !Sync due to RefCell; Mutex<Connection> makes it thread-safe.
+unsafe impl Send for Database {}
+unsafe impl Sync for Database {}
 
 impl Database {
     /// Open (or create) the encrypted SQLite database.
@@ -42,16 +48,22 @@ impl Database {
         )
         .map_err(|e| AppError::Database(format!("cipher config: {e}")))?;
 
-        let db = Database { conn };
+        let db = Database { conn: Mutex::new(conn) };
         db.run_migrations()?;
         Ok(db)
     }
 
+    /// Acquire the connection lock (panics on poison — indicates prior panic in DB code).
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap()
+    }
+
     /// Run pending migrations in order.
     fn run_migrations(&self) -> AppResult<()> {
+        let conn = self.conn.lock().unwrap();
+
         // Ensure the migration tracking table exists first
-        self.conn
-            .execute_batch(
+        conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS schema_migrations (
                     id TEXT PRIMARY KEY,
                     applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
@@ -60,8 +72,7 @@ impl Database {
             .map_err(|e| AppError::Migration(format!("create tracking table: {e}")))?;
 
         for (migration_id, sql) in MIGRATIONS {
-            let already_applied: bool = self
-                .conn
+            let already_applied: bool = conn
                 .query_row(
                     "SELECT COUNT(*) > 0 FROM schema_migrations WHERE id = ?1",
                     params![migration_id],
@@ -71,12 +82,10 @@ impl Database {
 
             if !already_applied {
                 info!("Applying migration: {migration_id}");
-                self.conn
-                    .execute_batch(sql)
+                conn.execute_batch(sql)
                     .map_err(|e| AppError::Migration(format!("apply {migration_id}: {e}")))?;
 
-                self.conn
-                    .execute(
+                conn.execute(
                         "INSERT INTO schema_migrations(id) VALUES (?1)",
                         params![migration_id],
                     )

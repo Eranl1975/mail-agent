@@ -1,0 +1,4 @@
+[[set]]
+identifier = "allow-accounts"
+description = "Allow account management commands"
+permissions = ["allow-add-account", "allow-list-accounts", "allow-remove-account"]

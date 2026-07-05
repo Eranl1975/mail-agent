@@ -1,0 +1,9 @@
+[[set]]
+identifier = "allow-voice"
+description = "Allow voice reply pipeline commands"
+permissions = [
+  "allow-start-recording",
+  "allow-stop-recording",
+  "allow-generate-draft",
+  "allow-approve-and-send",
+]
