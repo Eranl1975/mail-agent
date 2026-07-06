@@ -39,6 +39,10 @@ jobs:
             libssl-dev \
             libsecret-1-dev
 
+      - name: Install Strawberry Perl (Windows — needed for vendored OpenSSL/SQLCipher)
+        if: matrix.os == 'windows-latest'
+        run: choco install strawberryperl --no-progress -y
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
@@ -71,10 +75,9 @@ jobs:
         run: cargo install cargo-audit --locked
       - name: Run cargo audit
         working-directory: src-tauri
-        # --deny vulnerability: fail on confirmed CVEs; unmaintained/informational
-        # notices are reported but do not break CI.  Known-unfixable CVEs in
-        # lettre's transitive rustls-webpki 0.101 dep are listed in audit.toml.
-        run: cargo audit --deny vulnerability
+        # Fail on confirmed vulnerabilities; unmaintained/informational advisories
+        # are reported but do not block CI.
+        run: cargo audit
 
   # ── Frontend ──────────────────────────────────────────────────────────────
   frontend:

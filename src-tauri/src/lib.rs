@@ -18,6 +18,10 @@ use commands::{accounts, export, messages, settings, sync, voice as voice_cmd};
 use secrets::SecretStore;
 use storage::db::Database;
 
+/// Directory where downloaded emails and attachments are stored.
+/// Resolves to C:\MailAgentEmails\accounts\ so users can browse emails in Explorer.
+pub struct MailDataDir(pub std::path::PathBuf);
+
 /// Returns true if the current local time falls within the configured quiet hours.
 fn in_quiet_hours(db: &storage::db::Database) -> bool {
     let enabled = db
@@ -68,6 +72,13 @@ pub fn run() {
                 .app_data_dir()
                 .expect("failed to resolve app data dir");
             std::fs::create_dir_all(&app_dir)?;
+
+            // ── Mail data dir: C:\MailAgentEmails\accounts\ ───────────────
+            // Visible in Windows Explorer; organised by account_id.
+            let mail_data_dir = std::path::PathBuf::from(r"C:\MailAgentEmails\accounts");
+            std::fs::create_dir_all(&mail_data_dir)
+                .expect("failed to create C:\\MailAgentEmails\\accounts\\");
+            app.manage(MailDataDir(mail_data_dir));
 
             let db_path = app_dir.join("mail_agent.db");
             let db = Database::open(db_path).expect("failed to open encrypted database");

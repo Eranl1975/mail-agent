@@ -48,7 +48,9 @@ impl Database {
         )
         .map_err(|e| AppError::Database(format!("cipher config: {e}")))?;
 
-        let db = Database { conn: Mutex::new(conn) };
+        let db = Database {
+            conn: Mutex::new(conn),
+        };
         db.run_migrations()?;
         Ok(db)
     }
@@ -64,12 +66,12 @@ impl Database {
 
         // Ensure the migration tracking table exists first
         conn.execute_batch(
-                "CREATE TABLE IF NOT EXISTS schema_migrations (
+            "CREATE TABLE IF NOT EXISTS schema_migrations (
                     id TEXT PRIMARY KEY,
                     applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
                 );",
-            )
-            .map_err(|e| AppError::Migration(format!("create tracking table: {e}")))?;
+        )
+        .map_err(|e| AppError::Migration(format!("create tracking table: {e}")))?;
 
         for (migration_id, sql) in MIGRATIONS {
             let already_applied: bool = conn
@@ -86,10 +88,10 @@ impl Database {
                     .map_err(|e| AppError::Migration(format!("apply {migration_id}: {e}")))?;
 
                 conn.execute(
-                        "INSERT INTO schema_migrations(id) VALUES (?1)",
-                        params![migration_id],
-                    )
-                    .map_err(|e| AppError::Migration(format!("record {migration_id}: {e}")))?;
+                    "INSERT INTO schema_migrations(id) VALUES (?1)",
+                    params![migration_id],
+                )
+                .map_err(|e| AppError::Migration(format!("record {migration_id}: {e}")))?;
             }
         }
         Ok(())

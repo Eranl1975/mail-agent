@@ -143,9 +143,8 @@ impl Database {
         }
         if let Some(q) = &query.search {
             let pattern = format!("%{}%", q.replace('%', "\\%").replace('_', "\\_"));
-            conditions.push(
-                "(from_addr LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\')".to_owned(),
-            );
+            conditions
+                .push("(from_addr LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\')".to_owned());
             vals.push(Box::new(pattern.clone()));
             vals.push(Box::new(pattern));
         }

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 
 use crate::storage::{db::Database, messages::Message};
+use crate::MailDataDir;
 
 #[derive(Debug, Serialize)]
 pub struct MessageBodyResponse {
@@ -305,12 +306,9 @@ async fn get_raw_mime(
         other => return Err(format!("unknown provider: {other}")),
     };
 
-    // Save to disk
-    let app_dir = app_handle
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("app data dir: {e}"))?;
-    let msg_dir = app_dir.join("messages").join(account_id);
+    // Save to disk — C:\MailAgentEmails\accounts\{account_id}\{message_id}.eml
+    let mail_dir = app_handle.state::<MailDataDir>();
+    let msg_dir = mail_dir.0.join(account_id);
     std::fs::create_dir_all(&msg_dir).map_err(|e| format!("create dir: {e}"))?;
     let eml_path = msg_dir.join(format!("{message_id}.eml"));
     std::fs::write(&eml_path, &raw.raw_mime).map_err(|e| format!("write eml: {e}"))?;
@@ -333,12 +331,9 @@ fn save_raw_attachments(
 ) -> Result<Vec<crate::storage::messages::Attachment>, String> {
     const MAX_ATT_BYTES: usize = 50 * 1024 * 1024; // 50 MB per attachment
 
-    let app_dir = app_handle
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("app data dir: {e}"))?;
-    let att_dir = app_dir
-        .join("messages")
+    let mail_dir = app_handle.state::<MailDataDir>();
+    let att_dir = mail_dir
+        .0
         .join(account_id)
         .join(message_id)
         .join("attachments");

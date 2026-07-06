@@ -30,10 +30,10 @@ impl Database {
         let id = Uuid::new_v4().to_string();
         let conn = self.lock();
         conn.execute(
-                "INSERT INTO accounts(id, provider, alias, credential_ref) VALUES (?1, ?2, ?3, ?4)",
-                params![id, req.provider, req.alias, req.credential_ref],
-            )
-            .map_err(AppError::from)?;
+            "INSERT INTO accounts(id, provider, alias, credential_ref) VALUES (?1, ?2, ?3, ?4)",
+            params![id, req.provider, req.alias, req.credential_ref],
+        )
+        .map_err(AppError::from)?;
         drop(conn);
         self.get_account(&id)?
             .ok_or_else(|| AppError::Internal("account insert returned no row".into()))
@@ -85,15 +85,15 @@ impl Database {
     pub fn get_setting(&self, key: &str) -> Option<String> {
         let conn = self.lock();
         conn.query_row(
-                "SELECT value FROM settings WHERE key = ?1",
-                params![key],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
-            .and_then(|v| {
-                // Values are JSON-encoded; unwrap JSON string or return raw
-                serde_json::from_str::<String>(&v).ok().or(Some(v))
-            })
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|v| {
+            // Values are JSON-encoded; unwrap JSON string or return raw
+            serde_json::from_str::<String>(&v).ok().or(Some(v))
+        })
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> AppResult<()> {

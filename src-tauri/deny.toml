@@ -65,10 +65,10 @@ allow = [
 multiple-versions = "warn"
 wildcards = "allow"
 deny = [
-    # Require rustls throughout — no native TLS or OpenSSL for networking
+    # Require rustls throughout — no native TLS or OpenSSL for networking.
+    # openssl-sys is allowed only when pulled in by rusqlite (SQLCipher DB encryption).
     { name = "native-tls" },
-    { name = "openssl" },
-    { name = "openssl-sys" },
+    { name = "openssl-sys", wrappers = ["libsqlite3-sys"] },  # allowed only via SQLCipher
 ]
 
 # ── Sources ───────────────────────────────────────────────────────────────────
