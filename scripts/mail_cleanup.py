@@ -11,14 +11,15 @@ Pipeline:
                    restore
 
 Usage:
-  python scripts/mail_cleanup.py scan      [--account EMAIL] [--limit N]
-  python scripts/mail_cleanup.py report    [--account EMAIL]
-  python scripts/mail_cleanup.py quarantine [--account EMAIL] [--dry-run | --execute] [--limit N]
-  python scripts/mail_cleanup.py restore   --manifest PATH   [--dry-run | --execute]
-  python scripts/mail_cleanup.py delete    --manifest PATH   [--older-than-days 30] [--dry-run | --execute]
-  python scripts/mail_cleanup.py stats     [--account EMAIL]
+  python scripts/mail_cleanup.py scan         [--account EMAIL] [--limit N]
+  python scripts/mail_cleanup.py report       [--account EMAIL]
+  python scripts/mail_cleanup.py quarantine   [--account EMAIL] [--dry-run | --execute] [--limit N] [--include-review]
+  python scripts/mail_cleanup.py restore      --manifest PATH   [--dry-run | --execute]
+  python scripts/mail_cleanup.py delete       --manifest PATH   [--older-than-days N] [--dry-run | --execute]
+  python scripts/mail_cleanup.py stats        [--account EMAIL]
+  python scripts/mail_cleanup.py auto-cleanup [--account EMAIL]  (no confirmation needed)
 
-All destructive commands default to --dry-run.
+All destructive commands default to --dry-run except auto-cleanup.
 """
 
 import argparse
@@ -73,6 +74,102 @@ ALLOWLIST_DOMAINS = {
     "max.co.il",
     "isracard.co.il",
     "paypal.com",
+}
+
+# Force-delete domains — commercial stores & advertising.
+# Emails from these domains ALWAYS classify as candidate_delete,
+# overriding transactional hard blocks (order confirmations etc. are
+# also deleted — user explicitly requested full cleanup).
+FORCE_DELETE_DOMAINS = {
+    # Marketplaces
+    "ebay.com", "ebay.co.uk", "ebay.com.au", "ebay.de", "ebay.fr",
+    "reply.ebay.com", "reply.ebay.co.uk", "reply2.ebay.co.uk",
+    "noreply1.ebay.com",
+    "aliexpress.com", "mail.aliexpress.com", "notice.aliexpress.com",
+    "info.aliexpress.com",
+    "alibaba.com", "email.alibaba.com", "service.alibaba.com",
+    "member.alibaba.com",
+    "amazon.com", "amazon.co.uk", "amazon.de",
+    "wish.com",
+    # Job sites
+    "jobnet.co.il", "alljob.co.il", "jobmaster.co.il",
+    "glassdoor.com", "sahbak.co.il",
+    # Israeli stores & commercial
+    "1plus1.co.il",
+    "kspmail.co.il", "ksp.co.il",
+    "ivory.co.il",
+    "zapta.co.il",
+    "ace.co.il",
+    "dominos.co.il", "pizza.dominos.co.il",
+    "pizzahut.co.il",
+    "renuar.co.il", "marketing.renuar.co.il",
+    "mybodysport.co.il",
+    "4sport.co.il",
+    "daka90.co.il",
+    "vitamins-ninja.com",
+    "greenbear.co.il",
+    "buyme.co.il",
+    "zipy.co.il",
+    "nisha.co.il",
+    "haturki.com",
+    "ti-swim.co.il",
+    "xbody.co.il",
+    "lovely.co.il",
+    "getit.co.il",
+    "e-shops.co.il",
+    "fashion-mortgage.com",
+    # International stores & services
+    "booking.com", "sg.booking.com",
+    "getyourguide.com", "mkt.getyourguide.com",
+    "bookdepository.com", "support.bookdepository.com",
+    "iherb.com", "info.iherb.com",
+    "wolt.com", "mail.wolt.com",
+    # Newsletters & marketing platforms
+    "sepscience.com",
+    "sinemail.in",
+    "mail2click.com",
+    "return10.com", "return-email.com",
+    "online4mail.com",
+    "emailcampaign.co.il",
+    "chtah.com", "seajin.chtah.com",
+    "publicators.com",
+    "printernet.co.il",
+    "outbox.co.il",
+    # Social / content
+    "zorpia.com",
+    "wordpress.com",
+    "pinterest.com", "discover.pinterest.com",
+    "wattpadmail.com",
+    "fitonapp.com", "newsletters.fitonapp.com",
+    # Telecom marketing
+    "bezeq.co.il", "bezeqint.co.il",
+    "orange.co.il",
+    "partner.co.il", "partner.net.il",
+    "cellcom.co.il",
+    "yes.co.il", "newsletter.yes.co.il",
+    # Israeli commercial misc
+    "marathonisrael.co.il",
+    "kapaim.co.il",
+    "wr1993.co.il",
+    "mymeser.com",
+    # Travel
+    "enews-airfrance.com",
+    "arkia.co.il",
+    # Fitness/health apps
+    "underarmour.com", "mfp.underarmour.com",
+    "garmin.com",
+    # Misc
+    "atzuma.co.il",
+    "tostudy.co.il",
+    "samsung-mail.com",
+    "yad2.co.il",
+    "hp8.us",
+    "ran-rahav.co.il",
+    "meda-conferences.co.il",
+    "psagot.org",
+    "oryarok.org.il",
+    "parkssales.org.il",
+    "leafly.com",
 }
 
 # ── Scoring Weights ───────────────────────────────────────────────────────────
@@ -197,6 +294,15 @@ def is_allowlisted(email_addr: str) -> bool:
     return False
 
 
+def is_force_delete(email_addr: str) -> bool:
+    """Returns True if email is from a force-delete commercial domain."""
+    domain = sender_domain(email_addr)
+    for d in FORCE_DELETE_DOMAINS:
+        if domain == d or domain.endswith("." + d):
+            return True
+    return False
+
+
 def parse_headers_only(path: Path):
     try:
         with open(path, "rb") as f:
@@ -251,6 +357,14 @@ def score_email(eml_path: Path, folder_email_count: int,
                 folder_email_addr: Optional[str]) -> ScoringResult:
     result = ScoringResult()
 
+    # ── Force-delete check (overrides everything) ─────────────────────────
+    if folder_email_addr and is_force_delete(folder_email_addr):
+        result.sender_email = folder_email_addr
+        result.score = 99.0
+        result.reasons.append(f"force_delete_domain:{folder_email_addr}")
+        result.classification = "candidate_delete"
+        return result
+
     # Check folder-level allowlist first
     if folder_email_addr and is_allowlisted(folder_email_addr):
         result.hard_block = True
@@ -266,6 +380,13 @@ def score_email(eml_path: Path, folder_email_count: int,
     # Extract sender
     _, addr = parseaddr(str(msg.get("From", "")))
     result.sender_email = addr.lower() if addr else (folder_email_addr or "")
+
+    # Force-delete check on parsed sender (overrides allowlist & hard blocks)
+    if result.sender_email and is_force_delete(result.sender_email):
+        result.score = 99.0
+        result.reasons.append(f"force_delete_domain:{result.sender_email}")
+        result.classification = "candidate_delete"
+        return result
 
     # Sender allowlist check
     if result.sender_email and is_allowlisted(result.sender_email):
@@ -835,6 +956,35 @@ def run_delete(manifest_path: Path, older_than_days: int = 30,
     print(f"  Freed: {freed_bytes / (1024*1024):.1f} MB")
 
 
+# ── Auto-Cleanup Command ─────────────────────────────────────────────────────
+
+def run_auto_cleanup(account_dir: Path, include_review: bool = True):
+    """Full pipeline: re-scan → quarantine → delete. No confirmations."""
+    print("=== AUTO-CLEANUP: scan → quarantine → delete ===\n")
+
+    # Step 1: Re-scan (clears old results first)
+    cleanup_dir = CLEANUP_BASE / account_dir.name
+    results_path = cleanup_dir / "_scan_results.jsonl"
+    if results_path.exists():
+        results_path.unlink()
+        print("Cleared old scan results for fresh re-scan.\n")
+
+    print("── Step 1/3: Scanning ──")
+    run_scan(account_dir)
+
+    # Step 2: Quarantine (execute, not dry-run)
+    print("\n── Step 2/3: Quarantining ──")
+    run_quarantine(account_dir, dry_run=False, include_review=include_review)
+
+    # Step 3: Delete quarantined files immediately (0-day retention)
+    manifest_path = cleanup_dir / "_manifest.jsonl"
+    if manifest_path.exists():
+        print("\n── Step 3/3: Deleting quarantined files ──")
+        run_delete(manifest_path, older_than_days=0, dry_run=False)
+
+    print("\n=== AUTO-CLEANUP COMPLETE ===")
+
+
 # ── Stats Command ─────────────────────────────────────────────────────────────
 
 def run_stats(account_dir: Path):
@@ -941,6 +1091,13 @@ def main():
     p_stats = sub.add_parser("stats", help="Show cleanup statistics")
     p_stats.add_argument("--account", default=DEFAULT_ACCOUNT)
 
+    # auto-cleanup
+    p_auto = sub.add_parser("auto-cleanup",
+                            help="Full pipeline: re-scan → quarantine → delete (no confirmation)")
+    p_auto.add_argument("--account", default=DEFAULT_ACCOUNT)
+    p_auto.add_argument("--skip-review", action="store_true", default=False,
+                        help="Only delete candidate_delete (skip review)")
+
     args = parser.parse_args()
     account_dir = ARCHIVE_BASE / args.account if hasattr(args, "account") else None
 
@@ -969,6 +1126,12 @@ def main():
 
     elif args.command == "stats":
         run_stats(account_dir)
+
+    elif args.command == "auto-cleanup":
+        if not account_dir.exists():
+            print(f"Account directory not found: {account_dir}")
+            sys.exit(1)
+        run_auto_cleanup(account_dir, include_review=not args.skip_review)
 
 
 if __name__ == "__main__":

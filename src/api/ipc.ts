@@ -114,7 +114,7 @@ export const exportMessages = (params: {
 // ── Cleanup ──────────────────────────────────────────────────────────────────
 
 export const runCleanup = (
-  mode: "scan" | "report" | "quarantine" | "restore" | "delete" | "stats",
+  mode: "scan" | "report" | "quarantine" | "restore" | "delete" | "stats" | "auto-cleanup",
   dryRun: boolean,
   account?: string,
   limit?: number,

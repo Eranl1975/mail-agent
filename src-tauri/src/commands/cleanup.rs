@@ -12,7 +12,7 @@ pub async fn run_cleanup(
     limit: Option<u32>,
 ) -> Result<String, String> {
     // Validate mode to prevent injection
-    let valid_modes = ["scan", "report", "quarantine", "restore", "delete", "stats"];
+    let valid_modes = ["scan", "report", "quarantine", "restore", "delete", "stats", "auto-cleanup"];
     if !valid_modes.contains(&mode.as_str()) {
         return Err(format!("invalid mode: {mode}"));
     }
