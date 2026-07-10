@@ -32,6 +32,11 @@ npm-debug.log*
 # Tauri
 src-tauri/target/
 src-tauri/WixTools/
+src-tauri/gen/schemas/
+
+# Build artifacts
+build_check.bat
+build_output.txt
 
 # Test / coverage
 coverage/
