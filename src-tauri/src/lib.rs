@@ -14,7 +14,7 @@ use tauri::Manager;
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
 use audit::logger::AuditLogger;
-use commands::{accounts, export, messages, settings, sync, voice as voice_cmd};
+use commands::{accounts, cleanup, export, messages, settings, sync, voice as voice_cmd};
 use secrets::SecretStore;
 use storage::db::Database;
 
@@ -171,6 +171,8 @@ pub fn run() {
             voice_cmd::approve_and_send,
             // Export
             export::export_messages,
+            // Cleanup
+            cleanup::run_cleanup,
             // Settings
             settings::get_settings,
             settings::update_setting,

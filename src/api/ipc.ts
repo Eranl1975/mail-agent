@@ -111,6 +111,16 @@ export const exportMessages = (params: {
     },
   });
 
+// ── Cleanup ──────────────────────────────────────────────────────────────────
+
+export const runCleanup = (
+  mode: "scan" | "report" | "quarantine" | "restore" | "delete" | "stats",
+  dryRun: boolean,
+  account?: string,
+  limit?: number,
+): Promise<string> =>
+  invoke("run_cleanup", { mode, dryRun, account, limit });
+
 // ── Settings ──────────────────────────────────────────────────────────────────
 
 export const getSettings = (): Promise<AppSettings> =>
