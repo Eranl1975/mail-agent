@@ -543,7 +543,7 @@ def run_report(account_dir: Path):
 # ── Quarantine Command ────────────────────────────────────────────────────────
 
 def run_quarantine(account_dir: Path, dry_run: bool = True,
-                   limit: Optional[int] = None):
+                   limit: Optional[int] = None, include_review: bool = False):
     cleanup_dir = CLEANUP_BASE / account_dir.name
     results_path = cleanup_dir / "_scan_results.jsonl"
     manifest_path = cleanup_dir / "_manifest.jsonl"
@@ -553,13 +553,18 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
         print(f"No scan results found. Run 'scan' first.\n  Expected: {results_path}")
         return
 
-    # Load scan results, filter to candidate_delete
+    target_classes = {"candidate_delete"}
+    if include_review:
+        target_classes.add("review")
+        print("Including 'review' emails in quarantine targets.")
+
+    # Load scan results, filter to target classifications
     candidates = []
     with open(results_path, "r", encoding="utf-8") as f:
         for line in f:
             try:
                 rec = json.loads(line)
-                if rec.get("classification") == "candidate_delete":
+                if rec.get("classification") in target_classes:
                     candidates.append(rec)
             except json.JSONDecodeError:
                 continue
@@ -907,6 +912,8 @@ def main():
                             help="Move candidate_delete emails to quarantine")
     p_quar.add_argument("--account", default=DEFAULT_ACCOUNT)
     p_quar.add_argument("--limit", type=int, default=None)
+    p_quar.add_argument("--include-review", action="store_true", default=False,
+                        help="Also quarantine 'review' emails (score 4-8)")
     group_q = p_quar.add_mutually_exclusive_group()
     group_q.add_argument("--dry-run", dest="dry_run", action="store_true",
                          default=True)
@@ -950,7 +957,8 @@ def main():
         if not account_dir.exists():
             print(f"Account directory not found: {account_dir}")
             sys.exit(1)
-        run_quarantine(account_dir, dry_run=args.dry_run, limit=args.limit)
+        run_quarantine(account_dir, dry_run=args.dry_run, limit=args.limit,
+                       include_review=args.include_review)
 
     elif args.command == "restore":
         run_restore(args.manifest, dry_run=args.dry_run)
