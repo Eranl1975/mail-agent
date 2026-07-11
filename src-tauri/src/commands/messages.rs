@@ -509,8 +509,9 @@ fn safe_filename(raw: &str) -> String {
         .chars()
         .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' '))
         .collect();
-    // Strip leading dots to prevent hidden files and traversal sequences
-    let trimmed = sanitized.trim().trim_start_matches('.');
+    // Remove ".." traversal sequences while preserving single dots (e.g. .gitignore)
+    let safe = sanitized.trim().replace("..", "");
+    let trimmed = safe.trim();
     if trimmed.is_empty() {
         "attachment".to_owned()
     } else {
