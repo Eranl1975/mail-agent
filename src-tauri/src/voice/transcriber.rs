@@ -34,7 +34,7 @@ impl Transcriber {
     pub fn transcribe(&self, buffer: &AudioBuffer) -> AppResult<Transcript> {
         #[cfg(feature = "whisper")]
         {
-            return self.transcribe_local_whisper(buffer);
+            self.transcribe_local_whisper(buffer)
         }
 
         #[cfg(not(feature = "whisper"))]
