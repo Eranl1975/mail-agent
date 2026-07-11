@@ -945,6 +945,25 @@ def main():
     # Post-sync automatic cleanup
     run_post_sync_cleanup(email_addr, total_saved)
 
+    # Update local copy of user manual PDF (keeps it current after upgrades)
+    update_local_manual()
+
+
+def update_local_manual():
+    """Regenerate and copy the user manual PDF to C:\\MailAgentEmails."""
+    try:
+        gen_script = os.path.join(os.path.dirname(__file__), "generate_manual_pdf.py")
+        if os.path.exists(gen_script):
+            result = subprocess.run(
+                [sys.executable, gen_script],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            if result.returncode == 0:
+                print("  User manual PDF updated.")
+            # Silent on failure — non-critical
+    except Exception:
+        pass
+
 
 if __name__ == "__main__":
     main()

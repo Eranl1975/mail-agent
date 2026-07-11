@@ -496,6 +496,13 @@ def generate_pdf():
     size_kb = OUTPUT_PDF.stat().st_size / 1024
     print(f"Size: {size_kb:.0f} KB")
 
+    # Also copy to the local email archive folder so the user always has it
+    import shutil
+    LOCAL_COPY = Path(r"C:\MailAgentEmails\Mail_Agent_User_Manual.pdf")
+    if LOCAL_COPY.parent.exists():
+        shutil.copy2(str(OUTPUT_PDF), str(LOCAL_COPY))
+        print(f"Local copy updated: {LOCAL_COPY}")
+
 
 if __name__ == "__main__":
     generate_pdf()
