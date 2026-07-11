@@ -63,15 +63,15 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Fix MSVC detection (Windows)
+      - name: Fix MSVC linker (Windows)
         if: runner.os == 'Windows'
-        shell: pwsh
+        shell: bash
         run: |
-          # The runner has both Enterprise and BuildTools installed.
-          # Rust finds the incomplete BuildTools first -> link.exe not found.
-          # Remove BuildTools so Rust uses the complete Enterprise install.
-          $bt = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"
-          if (Test-Path $bt) { Remove-Item $bt -Recurse -Force -ErrorAction SilentlyContinue }
+          # The runner has both Enterprise and incomplete BuildTools.
+          # Rust's vswhere finds BuildTools first -> link.exe not found.
+          # Use lld-link (LLVM linker, already installed) instead.
+          mkdir -p src-tauri/.cargo
+          printf '[target.x86_64-pc-windows-msvc]\nlinker = "lld-link"\n' > src-tauri/.cargo/config.toml
 
       - name: cargo fmt
         working-directory: src-tauri
