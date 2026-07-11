@@ -167,8 +167,8 @@ fn match_regex_safe(pattern: &str, subject: &str) -> AppResult<bool> {
         subject
     };
     let ci_pattern = format!("(?i){pattern}");
-    let re = Regex::new(&ci_pattern)
-        .map_err(|e| AppError::Validation(format!("invalid regex: {e}")))?;
+    let re =
+        Regex::new(&ci_pattern).map_err(|e| AppError::Validation(format!("invalid regex: {e}")))?;
     Ok(re.is_match(subject))
 }
 
