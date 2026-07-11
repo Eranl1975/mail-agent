@@ -203,7 +203,7 @@ pub async fn fetch_message_body(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("message {message_id} not found"))?;
 
-    let raw_mime = get_raw_mime(&account_id, &message_id, &msg, &*db, &app_handle).await?;
+    let raw_mime = get_raw_mime(&account_id, &message_id, &msg, &db, &app_handle).await?;
 
     let mut text: Option<String> = None;
     let mut html: Option<String> = None;
@@ -232,7 +232,7 @@ pub async fn fetch_message_body(
         existing_atts
     } else if !raw_attachments.is_empty() {
         // First parse — save attachment bytes to disk and record in DB
-        save_raw_attachments(&account_id, &message_id, raw_attachments, &*db, &app_handle)?
+        save_raw_attachments(&account_id, &message_id, raw_attachments, &db, &app_handle)?
     } else {
         Vec::new()
     };

@@ -63,6 +63,13 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Force MSVC linker (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "CC=cl" >> "$GITHUB_ENV"
+          echo "CXX=cl" >> "$GITHUB_ENV"
+
       - name: cargo fmt
         working-directory: src-tauri
         run: cargo fmt --check

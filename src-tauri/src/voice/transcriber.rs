@@ -37,11 +37,13 @@ impl Transcriber {
             return self.transcribe_local_whisper(buffer);
         }
 
-        // Suppress unused warnings when feature is disabled
-        let _ = buffer;
-        Err(AppError::Transcription(
-            "Local ASR not compiled in. Build with --features whisper, or enable cloud ASR with explicit consent.".into(),
-        ))
+        #[cfg(not(feature = "whisper"))]
+        {
+            let _ = buffer;
+            Err(AppError::Transcription(
+                "Local ASR not compiled in. Build with --features whisper, or enable cloud ASR with explicit consent.".into(),
+            ))
+        }
     }
 
     #[cfg(feature = "whisper")]

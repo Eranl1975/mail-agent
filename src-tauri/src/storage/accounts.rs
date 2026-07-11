@@ -59,7 +59,7 @@ impl Database {
             "SELECT id, provider, alias, credential_ref, sync_state, enabled, created_at, updated_at
              FROM accounts ORDER BY created_at ASC",
         )?;
-        let rows = stmt.query_map([], |row| Ok(row_to_account(row)?))?;
+        let rows = stmt.query_map([], |row| row_to_account(row))?;
         rows.collect::<Result<Vec<_>, _>>().map_err(AppError::from)
     }
 

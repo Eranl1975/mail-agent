@@ -88,6 +88,7 @@ impl GmailProvider {
 struct MessageListResponse {
     messages: Option<Vec<MessageRef>>,
     #[serde(rename = "nextPageToken")]
+    #[allow(dead_code)]
     next_page_token: Option<String>,
     #[serde(rename = "historyId")]
     history_id: Option<String>,
@@ -106,6 +107,7 @@ struct RawMessageResponse {
     internal_date: Option<String>,
     #[serde(rename = "labelIds")]
     label_ids: Option<Vec<String>>,
+    #[allow(dead_code)]
     payload: Option<serde_json::Value>,
 }
 

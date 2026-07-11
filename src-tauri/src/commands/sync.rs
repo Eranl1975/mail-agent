@@ -185,7 +185,7 @@ pub async fn start_sync(
     app_handle: tauri::AppHandle,
     audit: tauri::State<'_, crate::audit::logger::AuditLogger>,
 ) -> Result<(), String> {
-    run_sync(&account_id, &*db, &app_handle, &*audit).await
+    run_sync(&account_id, &db, &app_handle, &audit).await
 }
 
 #[tauri::command]

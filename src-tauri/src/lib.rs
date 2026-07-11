@@ -117,7 +117,7 @@ pub fn run() {
 
                     tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
 
-                    if in_quiet_hours(&*scheduler_handle.state::<Database>()) {
+                    if in_quiet_hours(&scheduler_handle.state::<Database>()) {
                         continue;
                     }
 
@@ -135,9 +135,9 @@ pub fn run() {
                         let audit = scheduler_handle.state::<AuditLogger>();
                         let _ = crate::commands::sync::run_sync(
                             account_id,
-                            &*db,
+                            &db,
                             &scheduler_handle,
-                            &*audit,
+                            &audit,
                         )
                         .await;
                     }

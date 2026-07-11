@@ -52,13 +52,13 @@ pub async fn add_account(
     db: State<'_, Database>,
 ) -> Result<AddAccountResponse, String> {
     match req.provider.as_str() {
-        "gmail" => add_gmail_account(&req.alias, &*db).await,
-        "microsoft" => add_microsoft_account(&req.alias, &*db).await,
+        "gmail" => add_gmail_account(&req.alias, &db).await,
+        "microsoft" => add_microsoft_account(&req.alias, &db).await,
         "imap" => {
             let params = req
                 .imap_config
                 .ok_or("imap_config required for IMAP accounts")?;
-            add_imap_account(&req.alias, params, &*db).await
+            add_imap_account(&req.alias, params, &db).await
         }
         other => Err(format!("unknown provider: {other}")),
     }
