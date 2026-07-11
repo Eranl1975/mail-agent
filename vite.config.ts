@@ -28,7 +28,7 @@ export default defineConfig(async () => ({
     target:
       process.env.TAURI_ENV_PLATFORM == "windows"
         ? "chrome105"
-        : ["es2021", "safari13"],
+        : ["es2021", "safari15"],
     // don't minify for debug builds
     minify: !process.env.TAURI_ENV_DEBUG ? "esbuild" : false,
     // produce sourcemaps for debug builds
