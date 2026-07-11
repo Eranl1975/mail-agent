@@ -1,9 +1,8 @@
 """
 Gmail -> C:\\MailAgentEmails\\accounts\\ downloader
 ================================================
-Downloads ALL emails from ALL years, organises by sender,
-extracts attachments (PDFs, images, docs, etc.), and generates
-browser-readable HTML files.
+Downloads emails from Gmail, organises by sender, extracts attachments
+(PDFs, images, docs, etc.), and generates browser-readable HTML files.
 
   C:\\MailAgentEmails\\accounts\\
     {your@gmail.com}\\
@@ -13,8 +12,13 @@ browser-readable HTML files.
         attachments\\
           {date}_{original_filename}   <- PDF, DOCX, images, etc.
 
-Supports RESUME: if the script crashes or is interrupted, just re-run it.
-It will skip already-downloaded emails and continue from where it stopped.
+Features:
+  - INCREMENTAL: remembers the last sync date and only fetches new emails
+  - RESUME: if interrupted, re-run and it skips already-downloaded emails
+  - GENERAL: works for any Gmail account — pass email/password via CLI,
+    credentials file, or interactive prompt
+  - SCHEDULED: can run automatically via Windows Task Scheduler (monthly)
+  - AUTO-CLEANUP: removes commercial/promotional emails after sync
 
 Requirements:
   - Gmail IMAP enabled:
@@ -26,9 +30,24 @@ Requirements:
       Use the 16-character password shown.
 
 Usage:
-  python C:\\MailAgentEmails\\sync_gmail.py
+  # Interactive (prompts for email & password):
+  python sync_gmail.py
+
+  # CLI arguments (for automation / Task Scheduler):
+  python sync_gmail.py --email you@gmail.com --password YOUR_APP_PASSWORD
+
+  # Credentials file (safest for automation):
+  python sync_gmail.py --credentials C:\\path\\to\\credentials.json
+  # credentials.json format: {"email": "you@gmail.com", "password": "APP_PASSWORD"}
+
+  # First run for a new account (downloads ALL emails):
+  python sync_gmail.py --email you@gmail.com --password PASS --full
+
+  # Install monthly Windows Task Scheduler job:
+  python sync_gmail.py --install-scheduler --email you@gmail.com --credentials creds.json
 """
 
+import argparse
 import imaplib
 import email
 import html as html_mod
@@ -38,6 +57,7 @@ import re
 import sys
 import time
 import getpass
+from datetime import datetime, timedelta
 from email.header import decode_header, make_header
 from email.utils import parseaddr
 
@@ -54,11 +74,13 @@ BASE_DIR = r"C:\MailAgentEmails\accounts"
 # ═══════════════════════════════════════════════════════════════════════════════
 
 class ResumeTracker:
-    """Tracks which UIDs have been downloaded. Saved to a JSON file on disk."""
+    """Tracks which UIDs have been downloaded and last sync date.
+    Saved to a JSON file on disk."""
 
     def __init__(self, account_dir: str):
         self.path = os.path.join(account_dir, "_sync_progress.json")
         self.done_uids = set()
+        self.last_sync_date = None  # ISO date string (YYYY-MM-DD)
         self._load()
 
     def _load(self):
@@ -67,13 +89,17 @@ class ResumeTracker:
                 with open(self.path, "r") as f:
                     data = json.load(f)
                 self.done_uids = set(data.get("done_uids", []))
+                self.last_sync_date = data.get("last_sync_date")
             except Exception:
                 self.done_uids = set()
 
     def save(self):
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({"done_uids": list(self.done_uids)}, f)
+            json.dump({
+                "done_uids": list(self.done_uids),
+                "last_sync_date": self.last_sync_date,
+            }, f)
         # Atomic rename
         if os.path.exists(self.path):
             os.remove(self.path)
@@ -87,6 +113,22 @@ class ResumeTracker:
 
     def count(self) -> int:
         return len(self.done_uids)
+
+    def update_sync_date(self):
+        """Set last_sync_date to today."""
+        self.last_sync_date = datetime.now().strftime("%Y-%m-%d")
+
+    def get_imap_since(self) -> str | None:
+        """Return IMAP SINCE date string (e.g. '01-Jul-2026') or None for full sync.
+        Uses 2 days before last_sync_date as safety margin."""
+        if not self.last_sync_date:
+            return None
+        try:
+            dt = datetime.strptime(self.last_sync_date, "%Y-%m-%d")
+            dt -= timedelta(days=2)  # overlap to catch stragglers
+            return dt.strftime("%d-%b-%Y")
+        except (ValueError, TypeError):
+            return None
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -433,8 +475,10 @@ def connect_imap(email_addr, password, max_attempts=5):
     raise RuntimeError("unreachable")
 
 
-def fetch_all_uids(imap, folder):
-    """Select folder and return ALL UIDs using UID SEARCH."""
+def fetch_all_uids(imap, folder, since_date=None):
+    """Select folder and return UIDs using UID SEARCH.
+    If since_date is provided (IMAP format, e.g. '01-Jul-2026'), only
+    fetches emails received on or after that date (incremental sync)."""
     try:
         status, data = imap.select(f'"{folder}"', readonly=True)
         if status != "OK":
@@ -444,7 +488,12 @@ def fetch_all_uids(imap, folder):
         print(f"  [skip] {folder}: {e}")
         return []
 
-    status, data = imap.uid("search", None, "ALL")
+    if since_date:
+        criteria = f'(SINCE {since_date})'
+        status, data = imap.uid("search", None, criteria)
+    else:
+        status, data = imap.uid("search", None, "ALL")
+
     if status != "OK":
         return []
 
@@ -452,11 +501,13 @@ def fetch_all_uids(imap, folder):
     return uid_list
 
 
-def fetch_folder(imap, folder, account_dir, email_addr, password, tracker):
-    """Download all messages in `folder`, sort into sender subfolders.
+def fetch_folder(imap, folder, account_dir, email_addr, password, tracker,
+                 since_date=None):
+    """Download messages in `folder`, sort into sender subfolders.
+    If since_date is set, only fetches emails after that date (incremental).
     Uses UID commands. Reconnects on timeout. Saves progress to disk after each batch."""
 
-    uid_list = fetch_all_uids(imap, folder)
+    uid_list = fetch_all_uids(imap, folder, since_date=since_date)
     if not uid_list:
         print(f"  {folder}: empty")
         return 0, imap
@@ -616,32 +667,172 @@ def list_folders(imap):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# Windows Task Scheduler installer
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def install_scheduler(email_addr, credentials_path=None, password=None):
+    """Create a Windows Task Scheduler task to run sync monthly."""
+    import subprocess
+
+    script_path = os.path.abspath(__file__)
+    task_name = f"MailAgent_Sync_{safe_name(email_addr)}"
+
+    # Build the command that the scheduler will run
+    cmd_args = f'"{sys.executable}" "{script_path}"'
+    if credentials_path:
+        cmd_args += f' --credentials "{os.path.abspath(credentials_path)}"'
+    elif password:
+        # Save credentials file for scheduler use
+        creds_dir = os.path.join(BASE_DIR, ".credentials")
+        os.makedirs(creds_dir, exist_ok=True)
+        creds_path = os.path.join(creds_dir, f"{safe_name(email_addr)}.json")
+        with open(creds_path, "w") as f:
+            json.dump({"email": email_addr, "password": password}, f)
+        print(f"  Credentials saved to: {creds_path}")
+        cmd_args += f' --credentials "{creds_path}"'
+    else:
+        print("[ERROR] --credentials or --password required for scheduler.")
+        sys.exit(1)
+
+    # Delete existing task if any
+    subprocess.run(
+        ["schtasks", "/Delete", "/TN", task_name, "/F"],
+        capture_output=True,
+    )
+
+    # Create monthly task (runs on 1st of every month at 03:00)
+    result = subprocess.run(
+        [
+            "schtasks", "/Create",
+            "/TN", task_name,
+            "/TR", cmd_args,
+            "/SC", "MONTHLY",
+            "/D", "1",
+            "/ST", "03:00",
+            "/RL", "HIGHEST",
+            "/F",
+        ],
+        capture_output=True, text=True,
+    )
+
+    if result.returncode == 0:
+        print(f"\n  Scheduled task created: {task_name}")
+        print(f"  Schedule: 1st of every month at 03:00")
+        print(f"  Command: {cmd_args}")
+        print()
+        print("  To verify: schtasks /Query /TN " + task_name)
+        print("  To run now: schtasks /Run /TN " + task_name)
+        print("  To delete:  schtasks /Delete /TN " + task_name + " /F")
+    else:
+        print(f"[ERROR] Failed to create scheduled task: {result.stderr}")
+        sys.exit(1)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Post-sync cleanup
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def run_post_sync_cleanup(email_addr, total_saved):
+    """Run the cleanup tool to remove commercial/promotional emails."""
+    if total_saved <= 0:
+        return
+    print()
+    print("Running post-sync cleanup (removing commercial emails)...")
+    try:
+        import subprocess
+        cleanup_script = os.path.join(os.path.dirname(__file__), "mail_cleanup.py")
+        if os.path.exists(cleanup_script):
+            result = subprocess.run(
+                [sys.executable, cleanup_script, "auto-cleanup",
+                 "--account", email_addr],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            if result.returncode == 0:
+                for line in result.stdout.splitlines():
+                    if any(kw in line for kw in ("Deleted:", "Moved:", "Freed:", "AUTO-CLEANUP COMPLETE")):
+                        print(f"  {line.strip()}")
+            else:
+                print(f"  Cleanup finished with warnings (exit code {result.returncode})")
+        else:
+            print(f"  Cleanup script not found: {cleanup_script}")
+    except Exception as e:
+        print(f"  Cleanup error (non-fatal): {e}")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # Main
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Gmail -> C:\\MailAgentEmails\\accounts\\ downloader",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--email", help="Gmail address")
+    parser.add_argument("--password", help="Gmail App Password")
+    parser.add_argument("--credentials", help="Path to credentials JSON file "
+                        '(format: {"email": "...", "password": "..."})')
+    parser.add_argument("--full", action="store_true",
+                        help="Force full sync (ignore last sync date)")
+    parser.add_argument("--install-scheduler", action="store_true",
+                        help="Install Windows Task Scheduler job (monthly)")
+    return parser.parse_args()
+
+
+def load_credentials(args):
+    """Resolve email + password from CLI args, credentials file, or interactive."""
+    email_addr = args.email
+    password = args.password
+
+    # Try credentials file
+    if args.credentials:
+        try:
+            with open(args.credentials, "r") as f:
+                creds = json.load(f)
+            email_addr = email_addr or creds.get("email")
+            password = password or creds.get("password")
+        except Exception as e:
+            print(f"[ERROR] Cannot read credentials file: {e}")
+            sys.exit(1)
+
+    # Interactive fallback
+    if not email_addr:
+        print("You need an App Password - NOT your normal Gmail password.")
+        print("Get one at: myaccount.google.com -> Security -> App passwords")
+        print()
+        email_addr = input("Gmail address: ").strip()
+        if not email_addr:
+            print("No address provided. Exiting.")
+            sys.exit(1)
+
+    if not password:
+        password = getpass.getpass("App password (16 chars, no spaces): ").replace(" ", "")
+        if not password:
+            print("No password provided. Exiting.")
+            sys.exit(1)
+
+    return email_addr, password
+
+
 def main():
+    args = parse_args()
+
     print("=" * 60)
     print("  Gmail -> C:\\MailAgentEmails\\accounts\\ Downloader")
-    print("  ALL years | By SENDER | Attachments | RESUME support")
+    print("  Incremental | By SENDER | Attachments | RESUME support")
     print("  Readable in browser (no Outlook needed)")
     print("=" * 60)
     print()
-    print("You need an App Password - NOT your normal Gmail password.")
-    print("Get one at: myaccount.google.com -> Security -> App passwords")
-    print()
 
-    email_addr = input("Gmail address: ").strip()
-    if not email_addr:
-        print("No address provided. Exiting.")
-        sys.exit(1)
+    email_addr, password = load_credentials(args)
 
-    password = getpass.getpass("App password (16 chars, no spaces): ").replace(" ", "")
-    if not password:
-        print("No password provided. Exiting.")
-        sys.exit(1)
+    # Handle scheduler installation
+    if args.install_scheduler:
+        install_scheduler(email_addr, args.credentials, password)
+        return
 
     # Connect
-    print("\nConnecting to imap.gmail.com:993 ...", end="", flush=True)
+    print("Connecting to imap.gmail.com:993 ...", end="", flush=True)
     try:
         imap = connect_imap(email_addr, password)
     except Exception as e:
@@ -650,15 +841,28 @@ def main():
         sys.exit(1)
     print(" OK")
 
-    # Destination
+    # Destination — use email address directly (not safe_name) for consistency
     account_dir = os.path.join(BASE_DIR, safe_name(email_addr))
     os.makedirs(account_dir, exist_ok=True)
     print(f"\nSaving to: {account_dir}")
 
-    # Resume tracker
+    # Resume tracker (also holds last sync date)
     tracker = ResumeTracker(account_dir)
+
+    # Determine sync mode: incremental or full
+    since_date = None
+    if not args.full and tracker.last_sync_date:
+        since_date = tracker.get_imap_since()
+        print(f"  INCREMENTAL SYNC: fetching emails since {tracker.last_sync_date}")
+        print(f"  (IMAP SINCE: {since_date})")
+    else:
+        if tracker.count() > 0:
+            print(f"  FULL SYNC (resuming): {tracker.count()} emails already downloaded")
+        else:
+            print("  FULL SYNC: first run, downloading all emails")
+
     if tracker.count() > 0:
-        print(f"  RESUMING: {tracker.count()} emails already downloaded, will skip them")
+        print(f"  {tracker.count()} emails already in tracker, will skip duplicates")
     print()
 
     # List all folders
@@ -684,11 +888,12 @@ def main():
             break
 
     if all_mail_folder:
-        print(f"Using '{all_mail_folder}' to download ALL emails across ALL years...")
-        print("(This folder contains every email in your account)")
+        mode = "new emails" if since_date else "ALL emails"
+        print(f"Using '{all_mail_folder}' to download {mode}...")
         print()
         total_saved, imap = fetch_folder(imap, all_mail_folder, account_dir,
-                                          email_addr, password, tracker)
+                                          email_addr, password, tracker,
+                                          since_date=since_date)
     else:
         print("'All Mail' folder not found. Scanning individual folders...")
         print()
@@ -698,13 +903,18 @@ def main():
             if folder in skip:
                 continue
             count, imap = fetch_folder(imap, folder, account_dir,
-                                        email_addr, password, tracker)
+                                        email_addr, password, tracker,
+                                        since_date=since_date)
             total_saved += count
 
     try:
         imap.logout()
     except Exception:
         pass
+
+    # Update last sync date
+    tracker.update_sync_date()
+    tracker.save()
 
     # Final stats from disk
     total_attachments = 0
@@ -723,6 +933,8 @@ def main():
     print(f"  {total_attachments} attachments extracted (PDFs, images, docs...)")
     print(f"  {len(sender_folders)} sender folders created")
     print(f"  Location: {account_dir}")
+    print(f"  Last sync: {tracker.last_sync_date}")
+    print(f"  Next run will fetch only emails after {tracker.last_sync_date}")
     print()
     print("  To read emails: double-click any .html file")
     print("  To open attachments: go into the 'attachments' subfolder")
@@ -730,32 +942,8 @@ def main():
     print("  If interrupted, just re-run - it will resume automatically!")
     print("=" * 60)
 
-    # ── Post-sync automatic cleanup ──────────────────────────────────────
-    # Runs the cleanup tool to remove commercial/promotional emails
-    # that were just downloaded. This keeps the archive clean automatically.
-    if total_saved > 0:
-        print()
-        print("Running post-sync cleanup (removing commercial emails)...")
-        try:
-            import subprocess
-            cleanup_script = os.path.join(os.path.dirname(__file__), "mail_cleanup.py")
-            if os.path.exists(cleanup_script):
-                result = subprocess.run(
-                    [sys.executable, cleanup_script, "auto-cleanup",
-                     "--account", email_addr],
-                    capture_output=True, text=True, encoding="utf-8", errors="replace",
-                )
-                if result.returncode == 0:
-                    # Extract summary line from output
-                    for line in result.stdout.splitlines():
-                        if "Deleted:" in line or "Moved:" in line or "Freed:" in line or "AUTO-CLEANUP COMPLETE" in line:
-                            print(f"  {line.strip()}")
-                else:
-                    print(f"  Cleanup finished with warnings (exit code {result.returncode})")
-            else:
-                print(f"  Cleanup script not found: {cleanup_script}")
-        except Exception as e:
-            print(f"  Cleanup error (non-fatal): {e}")
+    # Post-sync automatic cleanup
+    run_post_sync_cleanup(email_addr, total_saved)
 
 
 if __name__ == "__main__":
