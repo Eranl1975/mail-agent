@@ -730,6 +730,33 @@ def main():
     print("  If interrupted, just re-run - it will resume automatically!")
     print("=" * 60)
 
+    # ── Post-sync automatic cleanup ──────────────────────────────────────
+    # Runs the cleanup tool to remove commercial/promotional emails
+    # that were just downloaded. This keeps the archive clean automatically.
+    if total_saved > 0:
+        print()
+        print("Running post-sync cleanup (removing commercial emails)...")
+        try:
+            import subprocess
+            cleanup_script = os.path.join(os.path.dirname(__file__), "mail_cleanup.py")
+            if os.path.exists(cleanup_script):
+                result = subprocess.run(
+                    [sys.executable, cleanup_script, "auto-cleanup",
+                     "--account", email_addr],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                )
+                if result.returncode == 0:
+                    # Extract summary line from output
+                    for line in result.stdout.splitlines():
+                        if "Deleted:" in line or "Moved:" in line or "Freed:" in line or "AUTO-CLEANUP COMPLETE" in line:
+                            print(f"  {line.strip()}")
+                else:
+                    print(f"  Cleanup finished with warnings (exit code {result.returncode})")
+            else:
+                print(f"  Cleanup script not found: {cleanup_script}")
+        except Exception as e:
+            print(f"  Cleanup error (non-fatal): {e}")
+
 
 if __name__ == "__main__":
     main()

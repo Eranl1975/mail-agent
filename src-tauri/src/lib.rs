@@ -130,16 +130,34 @@ pub fn run() {
                         .map(|a| a.id)
                         .collect();
 
-                    for account_id in account_ids {
+                    for account_id in &account_ids {
                         let db = scheduler_handle.state::<Database>();
                         let audit = scheduler_handle.state::<AuditLogger>();
                         let _ = crate::commands::sync::run_sync(
-                            &account_id,
+                            account_id,
                             &*db,
                             &scheduler_handle,
                             &*audit,
                         )
                         .await;
+                    }
+
+                    // ── Post-sync cleanup ────────────────────────────────
+                    // Run automatic cleanup for each account if enabled.
+                    let cleanup_enabled = scheduler_handle
+                        .state::<Database>()
+                        .get_setting("auto_cleanup_enabled")
+                        .and_then(|s| s.parse::<bool>().ok())
+                        .unwrap_or(true); // enabled by default
+
+                    if cleanup_enabled {
+                        for account_id in &account_ids {
+                            let acct_id = account_id.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                crate::commands::cleanup::run_post_sync_cleanup(&acct_id)
+                            })
+                            .await;
+                        }
                     }
                 }
             });
