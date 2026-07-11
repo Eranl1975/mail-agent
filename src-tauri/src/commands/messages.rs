@@ -509,7 +509,8 @@ fn safe_filename(raw: &str) -> String {
         .chars()
         .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' '))
         .collect();
-    let trimmed = sanitized.trim();
+    // Strip leading dots to prevent hidden files and traversal sequences
+    let trimmed = sanitized.trim().trim_start_matches('.');
     if trimmed.is_empty() {
         "attachment".to_owned()
     } else {

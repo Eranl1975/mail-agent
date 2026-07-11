@@ -51,6 +51,7 @@ impl Action {
                 | Action::DeleteMessageHard
                 | Action::DeleteMessageSoft
                 | Action::MoveMessage
+                | Action::ArchiveMessage
                 | Action::ExportData
                 | Action::CloudUpload
                 | Action::TokenRevoke
