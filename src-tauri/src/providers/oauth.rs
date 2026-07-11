@@ -10,7 +10,7 @@
 /// - Browser is opened via the OS (open crate) — no embedded webview
 /// - Timeout: 120 seconds; flow is abandoned if user doesn't complete in time
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
-use rand::{Rng, RngExt};
+use rand::RngExt;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::{
@@ -18,7 +18,7 @@ use tokio::{
     net::TcpListener,
     time::{timeout, Duration},
 };
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 use zeroize::Zeroizing;
 
 use crate::error::{AppError, AppResult};

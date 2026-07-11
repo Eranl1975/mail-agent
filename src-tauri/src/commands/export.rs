@@ -65,7 +65,7 @@ pub async fn export_messages(
     if req.encrypt {
         use argon2::{Algorithm, Argon2, Params, Version};
         use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
-        use rand::{Rng, RngExt};
+        use rand::RngExt;
 
         let password = req
             .export_password

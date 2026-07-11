@@ -1,7 +1,6 @@
 /// Embedded SQL migrations.
 /// Applied in order on DB init. Each migration is idempotent (IF NOT EXISTS).
-/// Never modify existing migrations — add new ones instead.
-
+/// Never modify existing migrations -- add new ones instead.
 pub const MIGRATIONS: &[(&str, &str)] = &[("001_initial", MIGRATION_001)];
 
 const MIGRATION_001: &str = r#"

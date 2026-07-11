@@ -1,6 +1,6 @@
 /// Taxonomy presets and folder routing.
 /// A taxonomy is a tree of folder paths that messages are routed into.
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TaxonomyPreset {

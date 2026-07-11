@@ -97,8 +97,8 @@ futures = "0.3"
 
 [features]
 default = ["tauri/custom-protocol"]
-# Enable local Whisper ASR
-# whisper = ["whisper-rs"]
+# Enable local Whisper ASR (requires whisper-rs dep)
+whisper = []
 
 # ──────────────────────────────────────────────
 # Release profile — size + security
