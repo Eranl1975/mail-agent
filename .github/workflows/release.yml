@@ -63,6 +63,11 @@ jobs:
           npm run typecheck
           npm run test
 
+      - name: Regenerate user manual PDF
+        run: |
+          pip install fpdf2 markdown
+          python scripts/generate_manual_pdf.py
+
   # ── Multi-platform build ───────────────────────────────────────────────────
   build:
     name: Build (${{ matrix.platform }})
