@@ -63,12 +63,15 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Force MSVC linker (Windows)
+      - name: Fix MSVC detection (Windows)
         if: runner.os == 'Windows'
-        shell: bash
+        shell: pwsh
         run: |
-          echo "CC=cl" >> "$GITHUB_ENV"
-          echo "CXX=cl" >> "$GITHUB_ENV"
+          # The runner has both Enterprise and BuildTools installed.
+          # Rust finds the incomplete BuildTools first -> link.exe not found.
+          # Remove BuildTools so Rust uses the complete Enterprise install.
+          $bt = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools"
+          if (Test-Path $bt) { Remove-Item $bt -Recurse -Force -ErrorAction SilentlyContinue }
 
       - name: cargo fmt
         working-directory: src-tauri
