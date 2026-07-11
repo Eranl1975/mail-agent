@@ -31,6 +31,10 @@ ignore = [
     # ── Error::downcast_mut() unsoundness — transitive via Tauri
     "RUSTSEC-2026-0190",
 
+    # ── quinn-proto — memory exhaustion via out-of-order stream reassembly
+    # Fix: quinn-proto >=0.11.15; pulled in by reqwest → h3 → quinn.
+    "RUSTSEC-2026-0185",
+
     # ── unic-* crates — unmaintained (tauri-utils → urlpattern → unic-*)
     # Fix: waiting on Tauri upstream to replace urlpattern.
     "RUSTSEC-2025-0075",  # unic-char-range

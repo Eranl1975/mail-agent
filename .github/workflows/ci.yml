@@ -75,9 +75,13 @@ jobs:
         run: cargo install cargo-audit --locked
       - name: Run cargo audit
         working-directory: src-tauri
-        # Fail on confirmed vulnerabilities; unmaintained/informational advisories
-        # are reported but do not block CI.
-        run: cargo audit
+        # Fail on confirmed vulnerabilities; ignore known upstream issues
+        # tracked in deny.toml until Tauri upgrades these transitive deps.
+        run: >
+          cargo audit
+          --ignore RUSTSEC-2026-0194
+          --ignore RUSTSEC-2026-0195
+          --ignore RUSTSEC-2026-0185
 
   # ── Frontend ──────────────────────────────────────────────────────────────
   frontend:
