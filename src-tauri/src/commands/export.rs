@@ -65,7 +65,7 @@ pub async fn export_messages(
     if req.encrypt {
         use argon2::{Algorithm, Argon2, Params, Version};
         use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
-        use rand::RngCore;
+        use rand::{Rng, RngExt};
 
         let password = req
             .export_password
@@ -74,7 +74,7 @@ pub async fn export_messages(
             .ok_or("export_password required when encrypt = true")?;
 
         let mut salt = [0u8; 16];
-        rand::rngs::OsRng.fill_bytes(&mut salt);
+        rand::rng().fill(&mut salt[..]);
 
         // Argon2id — OWASP recommended minimum: m=65536, t=3, p=1
         let params =

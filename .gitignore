@@ -50,3 +50,4 @@ sbom.*.json
 *.db-shm
 *.db-wal
 audit.jsonl
+scripts/__pycache__/

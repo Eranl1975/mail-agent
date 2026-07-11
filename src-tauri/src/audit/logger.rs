@@ -2,7 +2,7 @@
 /// Each event is HMAC-SHA256 signed with a key held in the OS secret store.
 /// No raw secrets, no full message bodies in logs.
 use chrono::Utc;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::{fs::OpenOptions, io::Write, path::PathBuf};

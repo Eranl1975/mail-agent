@@ -10,7 +10,7 @@
 /// - Browser is opened via the OS (open crate) — no embedded webview
 /// - Timeout: 120 seconds; flow is abandoned if user doesn't complete in time
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
-use rand::RngCore;
+use rand::{Rng, RngExt};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::{
@@ -63,7 +63,7 @@ struct TokenResponse {
 pub async fn run_pkce_flow(config: &OAuthConfig, http: &reqwest::Client) -> AppResult<TokenPair> {
     // 1. Generate code_verifier (64 random bytes → base64url, no padding)
     let mut verifier_bytes = [0u8; 64];
-    rand::thread_rng().fill_bytes(&mut verifier_bytes);
+    rand::rng().fill(&mut verifier_bytes[..]);
     let code_verifier = Zeroizing::new(B64URL.encode(verifier_bytes));
 
     // 2. code_challenge = SHA-256(verifier) → base64url, no padding
