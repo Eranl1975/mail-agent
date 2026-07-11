@@ -51,7 +51,10 @@ pub fn run_post_sync_cleanup(account: &str) -> Result<String, String> {
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("cleanup exited {:?}: {stderr}", output.status.code()));
+        return Err(format!(
+            "cleanup exited {:?}: {stderr}",
+            output.status.code()
+        ));
     }
     Ok(stdout)
 }
@@ -68,7 +71,15 @@ pub async fn run_cleanup(
     limit: Option<u32>,
 ) -> Result<String, String> {
     // Validate mode to prevent injection
-    let valid_modes = ["scan", "report", "quarantine", "restore", "delete", "stats", "auto-cleanup"];
+    let valid_modes = [
+        "scan",
+        "report",
+        "quarantine",
+        "restore",
+        "delete",
+        "stats",
+        "auto-cleanup",
+    ];
     if !valid_modes.contains(&mode.as_str()) {
         return Err(format!("invalid mode: {mode}"));
     }
@@ -88,10 +99,7 @@ pub async fn run_cleanup(
     let script_path = find_script()?;
 
     // Build command arguments
-    let mut args: Vec<String> = vec![
-        script_path.to_string_lossy().to_string(),
-        mode.clone(),
-    ];
+    let mut args: Vec<String> = vec![script_path.to_string_lossy().to_string(), mode.clone()];
 
     if let Some(ref acct) = account {
         args.push("--account".to_string());
