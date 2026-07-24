@@ -1,6 +1,6 @@
 [package]
 name = "mail-agent"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.80"
 description = "Secure Desktop Email Agent — local-first, no telemetry"
@@ -71,6 +71,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # Path canonicalization / traversal prevention
 dunce = "1"
+
+# Platform-aware standard directories (data, config, cache, etc.)
+dirs = "6"
 async-trait = "0.1"
 regex = { version = "1", default-features = false, features = ["std"] }
 

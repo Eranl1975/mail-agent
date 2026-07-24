@@ -44,8 +44,21 @@ sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-ARCHIVE_BASE = Path(r"C:\MailAgentEmails\accounts")
-CLEANUP_BASE = Path(r"C:\MailAgentEmails\_cleanup\accounts")
+
+def _default_mail_root() -> Path:
+    """Resolve platform-appropriate root for mail data."""
+    if sys.platform == "win32":
+        return Path(r"C:\MailAgentEmails")
+    elif sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "MailAgent" / "emails"
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))
+        return Path(xdg) / "mailagent" / "emails"
+
+
+_MAIL_ROOT = Path(os.environ.get("MAIL_AGENT_BASE_DIR", str(_default_mail_root())))
+ARCHIVE_BASE = _MAIL_ROOT / "accounts"
+CLEANUP_BASE = _MAIL_ROOT / "_cleanup" / "accounts"
 DEFAULT_ACCOUNT = "eran1975@gmail.com"
 QUARANTINE_RETENTION_DAYS = 30
 

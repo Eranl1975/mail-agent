@@ -19,8 +19,35 @@ use secrets::SecretStore;
 use storage::db::Database;
 
 /// Directory where downloaded emails and attachments are stored.
-/// Resolves to C:\MailAgentEmails\accounts\ so users can browse emails in Explorer.
+///
+/// Platform-specific default locations:
+/// - **Windows:** `C:\MailAgentEmails\accounts\` (legacy, user-visible in Explorer)
+/// - **macOS:** `~/Library/Application Support/MailAgent/emails/accounts/`
+/// - **Linux:** `$XDG_DATA_HOME/mailagent/emails/accounts/` (typically `~/.local/share/...`)
 pub struct MailDataDir(pub std::path::PathBuf);
+
+/// Resolve the platform-appropriate mail data directory.
+///
+/// On Windows, preserves the existing `C:\MailAgentEmails\accounts` location for
+/// backward compatibility. On macOS/Linux, uses the OS-standard data directory.
+pub fn resolve_mail_data_dir() -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        std::path::PathBuf::from(r"C:\MailAgentEmails\accounts")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        dirs::data_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support"))
+            .join("MailAgent/emails/accounts")
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        dirs::data_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/share"))
+            .join("mailagent/emails/accounts")
+    }
+}
 
 /// Returns true if the current local time falls within the configured quiet hours.
 fn in_quiet_hours(db: &storage::db::Database) -> bool {
@@ -73,11 +100,13 @@ pub fn run() {
                 .expect("failed to resolve app data dir");
             std::fs::create_dir_all(&app_dir)?;
 
-            // ── Mail data dir: C:\MailAgentEmails\accounts\ ───────────────
-            // Visible in Windows Explorer; organised by account_id.
-            let mail_data_dir = std::path::PathBuf::from(r"C:\MailAgentEmails\accounts");
+            // ── Mail data dir (platform-aware) ──────────────────────────
+            // Windows: C:\MailAgentEmails\accounts\ (visible in Explorer)
+            // macOS:   ~/Library/Application Support/MailAgent/emails/accounts/
+            // Linux:   ~/.local/share/mailagent/emails/accounts/
+            let mail_data_dir = resolve_mail_data_dir();
             std::fs::create_dir_all(&mail_data_dir)
-                .expect("failed to create C:\\MailAgentEmails\\accounts\\");
+                .unwrap_or_else(|e| panic!("failed to create mail data dir {}: {e}", mail_data_dir.display()));
             app.manage(MailDataDir(mail_data_dir));
 
             let db_path = app_dir.join("mail_agent.db");

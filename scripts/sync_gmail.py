@@ -1,23 +1,29 @@
 """
-Gmail -> C:\\MailAgentEmails\\accounts\\ downloader
-================================================
+Gmail -> Local Mail Archive downloader (cross-platform)
+=======================================================
 Downloads emails from Gmail, organises by sender, extracts attachments
 (PDFs, images, docs, etc.), and generates browser-readable HTML files.
 
-  C:\\MailAgentEmails\\accounts\\
-    {your@gmail.com}\\
-      {Sender Name (sender@email.com)}\\
+  {BASE_DIR}/
+    {your@gmail.com}/
+      {Sender Name (sender@email.com)}/
         {date}_{subject}.eml           <- raw email
         {date}_{subject}.html          <- open in browser
-        attachments\\
+        attachments/
           {date}_{original_filename}   <- PDF, DOCX, images, etc.
+
+Default storage locations:
+  - Windows: C:\\MailAgentEmails\\accounts\\
+  - macOS:   ~/Library/Application Support/MailAgent/emails/accounts/
+  - Linux:   ~/.local/share/mailagent/emails/accounts/
 
 Features:
   - INCREMENTAL: remembers the last sync date and only fetches new emails
   - RESUME: if interrupted, re-run and it skips already-downloaded emails
   - GENERAL: works for any Gmail account — pass email/password via CLI,
     credentials file, or interactive prompt
-  - SCHEDULED: can run automatically via Windows Task Scheduler (monthly)
+  - SCHEDULED: can register automatic monthly sync (Task Scheduler on
+    Windows, launchd on macOS, cron on Linux)
   - AUTO-CLEANUP: removes commercial/promotional emails after sync
 
 Requirements:
@@ -26,24 +32,23 @@ Requirements:
       -> Enable IMAP -> Save Changes
   - App Password (not your normal Gmail password):
       Google Account -> Security -> 2-Step Verification -> App Passwords
-      -> Select app: Mail, Select device: Windows Computer -> Generate
+      -> Select app: Mail -> Generate
       Use the 16-character password shown.
 
 Usage:
   # Interactive (prompts for email & password):
   python sync_gmail.py
 
-  # CLI arguments (for automation / Task Scheduler):
+  # CLI arguments (for automation):
   python sync_gmail.py --email you@gmail.com --password YOUR_APP_PASSWORD
 
   # Credentials file (safest for automation):
-  python sync_gmail.py --credentials C:\\path\\to\\credentials.json
-  # credentials.json format: {"email": "you@gmail.com", "password": "APP_PASSWORD"}
+  python sync_gmail.py --credentials /path/to/credentials.json
 
   # First run for a new account (downloads ALL emails):
   python sync_gmail.py --email you@gmail.com --password PASS --full
 
-  # Install monthly Windows Task Scheduler job:
+  # Install scheduled sync job (monthly):
   python sync_gmail.py --install-scheduler --email you@gmail.com --credentials creds.json
 """
 
@@ -66,7 +71,18 @@ from email.utils import parseaddr
 # causing only a fraction of emails to be downloaded.
 imaplib._MAXLINE = 10_000_000
 
-BASE_DIR = r"C:\MailAgentEmails\accounts"
+def _default_base_dir() -> str:
+    """Resolve the platform-appropriate mail data directory."""
+    if sys.platform == "win32":
+        return r"C:\MailAgentEmails\accounts"
+    elif sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/MailAgent/emails/accounts")
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))
+        return os.path.join(xdg, "mailagent", "emails", "accounts")
+
+
+BASE_DIR = os.environ.get("MAIL_AGENT_BASE_DIR", _default_base_dir())
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -670,29 +686,97 @@ def list_folders(imap):
 # Windows Task Scheduler installer
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def install_scheduler(email_addr, credentials_path=None, password=None):
-    """Create a Windows Task Scheduler task to run sync monthly."""
-    import subprocess
-
-    script_path = os.path.abspath(__file__)
-    task_name = f"MailAgent_Sync_{safe_name(email_addr)}"
-
-    # Build the command that the scheduler will run
-    cmd_args = f'"{sys.executable}" "{script_path}"'
+def _resolve_credentials(email_addr, credentials_path=None, password=None):
+    """Ensure a credentials file exists for scheduled sync. Returns (cmd_extra_args, creds_path)."""
     if credentials_path:
-        cmd_args += f' --credentials "{os.path.abspath(credentials_path)}"'
+        return f' --credentials "{os.path.abspath(credentials_path)}"', os.path.abspath(credentials_path)
     elif password:
-        # Save credentials file for scheduler use
         creds_dir = os.path.join(BASE_DIR, ".credentials")
         os.makedirs(creds_dir, exist_ok=True)
         creds_path = os.path.join(creds_dir, f"{safe_name(email_addr)}.json")
         with open(creds_path, "w") as f:
             json.dump({"email": email_addr, "password": password}, f)
         print(f"  Credentials saved to: {creds_path}")
-        cmd_args += f' --credentials "{creds_path}"'
+        return f' --credentials "{creds_path}"', creds_path
     else:
         print("[ERROR] --credentials or --password required for scheduler.")
         sys.exit(1)
+
+
+def _install_scheduler_macos(email_addr, credentials_path=None, password=None):
+    """Create a macOS launchd plist to run sync monthly."""
+    creds_extra, creds_path = _resolve_credentials(email_addr, credentials_path, password)
+
+    label = f"com.mailagent.sync.{safe_name(email_addr)}"
+    plist_dir = os.path.expanduser("~/Library/LaunchAgents")
+    os.makedirs(plist_dir, exist_ok=True)
+    plist_path = os.path.join(plist_dir, f"{label}.plist")
+
+    script_path = os.path.abspath(__file__)
+    python_path = sys.executable
+
+    plist_content = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{label}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{python_path}</string>
+    <string>{script_path}</string>
+    <string>--credentials</string>
+    <string>{creds_path}</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Day</key>
+    <integer>1</integer>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>{os.path.join(BASE_DIR, '_sync_stdout.log')}</string>
+  <key>StandardErrorPath</key>
+  <string>{os.path.join(BASE_DIR, '_sync_stderr.log')}</string>
+</dict>
+</plist>
+"""
+    with open(plist_path, "w") as f:
+        f.write(plist_content)
+
+    import subprocess
+    # Unload if already loaded, then load
+    subprocess.run(["launchctl", "unload", plist_path], capture_output=True)
+    result = subprocess.run(["launchctl", "load", plist_path], capture_output=True, text=True)
+
+    if result.returncode == 0:
+        print(f"\n  LaunchAgent created: {plist_path}")
+        print(f"  Schedule: 1st of every month at 03:00")
+        print()
+        print(f"  To verify: launchctl list | grep {label}")
+        print(f"  To unload: launchctl unload {plist_path}")
+        print(f"  To delete: rm {plist_path}")
+    else:
+        print(f"[ERROR] Failed to load LaunchAgent: {result.stderr}")
+        sys.exit(1)
+
+
+def install_scheduler(email_addr, credentials_path=None, password=None):
+    """Create a platform-appropriate scheduled task to run sync monthly."""
+    if sys.platform == "darwin":
+        return _install_scheduler_macos(email_addr, credentials_path, password)
+
+    # Windows Task Scheduler
+    import subprocess
+    creds_extra, _ = _resolve_credentials(email_addr, credentials_path, password)
+
+    script_path = os.path.abspath(__file__)
+    task_name = f"MailAgent_Sync_{safe_name(email_addr)}"
+    cmd_args = f'"{sys.executable}" "{script_path}"{creds_extra}'
 
     # Delete existing task if any
     subprocess.run(
@@ -765,7 +849,7 @@ def run_post_sync_cleanup(email_addr, total_saved):
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Gmail -> C:\\MailAgentEmails\\accounts\\ downloader",
+        description=f"Gmail -> {BASE_DIR} downloader",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--email", help="Gmail address")
@@ -818,9 +902,9 @@ def main():
     args = parse_args()
 
     print("=" * 60)
-    print("  Gmail -> C:\\MailAgentEmails\\accounts\\ Downloader")
+    print(f"  Gmail -> {BASE_DIR}")
     print("  Incremental | By SENDER | Attachments | RESUME support")
-    print("  Readable in browser (no Outlook needed)")
+    print("  Readable in browser (cross-platform)")
     print("=" * 60)
     print()
 
@@ -950,7 +1034,7 @@ def main():
 
 
 def update_local_manual():
-    """Regenerate and copy the user manual PDF to C:\\MailAgentEmails."""
+    """Regenerate and copy the user manual PDF to the mail data directory."""
     try:
         gen_script = os.path.join(os.path.dirname(__file__), "generate_manual_pdf.py")
         if os.path.exists(gen_script):

@@ -10,6 +10,39 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [0.2.0] — 2026-07-24
+
+### Added
+
+#### macOS support
+- Platform-aware mail data directory resolution via `dirs` crate + `#[cfg(target_os)]`
+  - Windows: `C:\MailAgentEmails\accounts\` (backward-compatible)
+  - macOS: `~/Library/Application Support/MailAgent/emails/accounts/`
+  - Linux: `$XDG_DATA_HOME/mailagent/emails/accounts/`
+- macOS LaunchAgent scheduler (`--install-scheduler` on macOS creates a launchd plist)
+- Cross-platform integration tests: path resolution, keyring roundtrip, loopback listener
+- `docs/macos-signing-setup.md` — step-by-step guide for Apple Developer cert + notarization
+- `MAIL_AGENT_BASE_DIR` environment variable override for custom storage location
+
+### Changed
+
+- Python scripts (`sync_gmail.py`, `mail_cleanup.py`, `generate_manual_pdf.py`) now auto-detect platform and use the correct default paths
+- User manual updated with macOS installation, sync, and scheduling instructions
+- `.cargo/config.toml` no longer hardcodes a Windows-specific MSVC linker path
+- `resolve_mail_data_dir()` is now public for integration testing
+
+### Fixed
+
+- Hardcoded `C:\MailAgentEmails\accounts` path in `lib.rs` replaced with platform-aware function
+- Hardcoded Windows paths in `messages.rs` comment
+
+### Known limitations
+
+- macOS builds use ad-hoc signing (no Apple Developer cert configured yet)
+- macOS Gatekeeper will show "unidentified developer" warning until notarization is set up
+
+---
+
 ## [0.1.0] — 2026-05-23
 
 ### Added
@@ -76,5 +109,6 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Gmail and Microsoft providers require OAuth app registration by the operator
 - Tauri updater not yet activated — see `docs/updater-setup.md` for one-time key generation
 
-[Unreleased]: https://github.com/Eranl1975/mail-agent/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Eranl1975/mail-agent/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Eranl1975/mail-agent/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Eranl1975/mail-agent/releases/tag/v0.1.0

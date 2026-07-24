@@ -47,28 +47,42 @@ Mail Agent is a **free, open-source desktop tool** that downloads all your email
 
 ## 2. System Requirements
 
-| Requirement | Details |
-|-------------|---------|
-| **Operating system** | Windows 10 or Windows 11 |
-| **Python** | Version 3.10 or newer ([download](https://www.python.org/downloads/)) |
-| **Git** | For downloading the project ([download](https://git-scm.com/downloads)) |
-| **Disk space** | Depends on your email --expect 1 GB per 10,000 emails (approximate) |
-| **Internet** | Required during sync; not needed after download |
-| **RAM** | 4 GB minimum (8 GB recommended for large mailboxes) |
+| Requirement | Windows | macOS |
+|-------------|---------|-------|
+| **Operating system** | Windows 10 or 11 | macOS 10.15 (Catalina) or newer |
+| **Python** | 3.10+ ([download](https://www.python.org/downloads/)) | 3.10+ (pre-installed on macOS or via Homebrew) |
+| **Git** | [download](https://git-scm.com/downloads) | Pre-installed with Xcode CLI tools |
+| **Disk space** | 1 GB per 10,000 emails (approximate) | Same |
+| **Internet** | Required during sync; not needed after download | Same |
+| **RAM** | 4 GB minimum (8 GB recommended) | Same |
 
 ### How to check if Python is installed
 
+**Windows:**
 1. Press `Win + R`, type `cmd`, press Enter
 2. Type: `python --version`
 3. If you see `Python 3.10.x` or higher, you're ready
 4. If not, download Python from https://www.python.org/downloads/
    - **Important:** During installation, check the box **"Add Python to PATH"**
 
+**macOS:**
+1. Open **Terminal** (Spotlight -> type "Terminal")
+2. Type: `python3 --version`
+3. If you see `Python 3.10.x` or higher, you're ready
+4. If not, install via Homebrew: `brew install python`
+   - Or download from https://www.python.org/downloads/
+
 ### How to check if Git is installed
 
+**Windows:**
 1. In the same command prompt, type: `git --version`
 2. If you see a version number, you're ready
 3. If not, download Git from https://git-scm.com/downloads
+
+**macOS:**
+1. In Terminal, type: `git --version`
+2. If prompted to install Xcode Command Line Tools, click **Install**
+3. After installation, Git will be available
 
 ---
 
@@ -76,8 +90,13 @@ Mail Agent is a **free, open-source desktop tool** that downloads all your email
 
 ### Step 1: Download the project
 
-Open a command prompt (press `Win + R`, type `cmd`, press Enter) and run:
+**Windows:** Open a command prompt (`Win + R` -> `cmd` -> Enter):
+```
+git clone https://github.com/Eranl1975/mail-agent.git
+cd mail-agent
+```
 
+**macOS:** Open Terminal:
 ```
 git clone https://github.com/Eranl1975/mail-agent.git
 cd mail-agent
@@ -87,11 +106,15 @@ This creates a folder called `mail-agent` with all the project files.
 
 ### Step 2: Verify installation
 
-Run this command to make sure the scripts are there:
-
+**Windows:**
 ```
 dir scripts\sync_gmail.py
 dir scripts\mail_cleanup.py
+```
+
+**macOS:**
+```
+ls scripts/sync_gmail.py scripts/mail_cleanup.py
 ```
 
 You should see both files listed. If you do, installation is complete.
@@ -190,15 +213,14 @@ Outlook.com has IMAP enabled by default. No action needed.
 
 ### Quick Start (Interactive Mode)
 
-1. Open a command prompt
+1. Open a terminal (Command Prompt on Windows, Terminal on macOS)
 2. Navigate to the mail-agent folder:
    ```
-   cd path\to\mail-agent
+   cd path/to/mail-agent
    ```
 3. Run the sync script:
-   ```
-   python scripts\sync_gmail.py
-   ```
+   - **Windows:** `python scripts\sync_gmail.py`
+   - **macOS:** `python3 scripts/sync_gmail.py`
 4. When prompted, enter:
    - Your email address (e.g., `you@gmail.com`)
    - Your **App Password** (the 16-character one from Step 4, NOT your regular password)
@@ -246,6 +268,7 @@ python scripts\sync_gmail.py --email you@gmail.com --password YOUR_APP_PASSWORD
 
 When the agent runs, it connects to your email account via IMAP (a standard email protocol) and downloads each email. The emails are organized into folders like this:
 
+**Windows:**
 ```
 C:\MailAgentEmails\accounts\
   you@gmail.com\
@@ -255,14 +278,22 @@ C:\MailAgentEmails\accounts\
       attachments\
         2024-01-15_report.pdf            ← extracted attachment
         2024-01-15_photo.jpg             ← extracted image
-    Amazon (noreply@amazon.com)\
-      2024-02-01_Your order shipped.eml
-      2024-02-01_Your order shipped.html
-      ...
+```
+
+**macOS:**
+```
+~/Library/Application Support/MailAgent/emails/accounts/
+  you@gmail.com/
+    John Smith (john@example.com)/
+      2024-01-15_Meeting notes.eml
+      2024-01-15_Meeting notes.html
+      attachments/
+        2024-01-15_report.pdf
+        2024-01-15_photo.jpg
 ```
 
 - **`.eml` files** --The original email in standard format
-- **`.html` files** --A readable version you can open in Chrome, Edge, or Firefox
+- **`.html` files** --A readable version you can open in Chrome, Safari, Edge, or Firefox
 - **`attachments/`** --Any PDFs, images, or documents that were attached to emails
 
 ### 6.2 Automatic Cleanup
@@ -298,23 +329,32 @@ The agent remembers the last sync date in a file called `_sync_progress.json` in
 
 ## 7. Scheduling Automatic Monthly Sync
 
-You can set up Windows to run the sync automatically once a month:
+You can set up automatic monthly sync on both platforms:
 
+**Windows:**
 ```
 python scripts\sync_gmail.py --install-scheduler --email you@gmail.com --credentials C:\path\to\credentials.json
 ```
+This creates a **Windows Task Scheduler** job.
 
-This creates a Windows Task Scheduler job that runs on the **1st of every month at 3:00 AM**. Your computer must be turned on at that time for the sync to run.
+**macOS:**
+```
+python3 scripts/sync_gmail.py --install-scheduler --email you@gmail.com --credentials ~/credentials.json
+```
+This creates a **macOS LaunchAgent** plist.
 
-### To verify the scheduled task:
+Both run on the **1st of every month at 3:00 AM**. Your computer must be on at that time.
 
+### To verify / remove the scheduled task:
+
+**Windows:**
 1. Press `Win + R`, type `taskschd.msc`, press Enter
-2. Look for a task named `MailAgent_Sync_you@gmail.com`
+2. Look for `MailAgent_Sync_you@gmail.com`
+3. Right-click → **Delete** to remove
 
-### To remove the scheduled task:
-
-1. Open Task Scheduler (see above)
-2. Right-click the task → **Delete**
+**macOS:**
+1. Run: `launchctl list | grep mailagent`
+2. To remove: `launchctl unload ~/Library/LaunchAgents/com.mailagent.sync.*.plist`
 
 ---
 
@@ -343,9 +383,10 @@ If you want to try the desktop app:
 
 All emails are stored locally on your computer at:
 
-```
-C:\MailAgentEmails\accounts\your@email.com\
-```
+| Platform | Location |
+|----------|----------|
+| **Windows** | `C:\MailAgentEmails\accounts\your@email.com\` |
+| **macOS** | `~/Library/Application Support/MailAgent/emails/accounts/your@email.com/` |
 
 Each sender gets their own folder. Inside each folder you'll find:
 - `.eml` files (raw email)
@@ -358,7 +399,7 @@ Each sender gets their own folder. Inside each folder you'll find:
 |------|---------|
 | `_sync_progress.json` | Tracks which emails have been downloaded and the last sync date |
 
-### Cleanup files (in `C:\MailAgentEmails\_cleanup\`):
+### Cleanup files:
 
 | File | Purpose |
 |------|---------|
@@ -435,13 +476,10 @@ If Python is installed but not found, try `python3` or `py` instead of `python`.
 **Problem:** The cleanup removed emails you wanted to keep.
 
 **Solution:**
-- If the cleanup just ran, check the quarantine folder:
+- If the cleanup just ran, check the quarantine folder inside the `_cleanup` directory under your mail data root (see Section 9 for your platform's location).
+- To restore quarantined emails, run the restore command with the manifest path:
   ```
-  C:\MailAgentEmails\_cleanup\accounts\your@email.com\quarantine\
-  ```
-- To restore quarantined emails:
-  ```
-  python scripts\mail_cleanup.py restore --manifest C:\MailAgentEmails\_cleanup\accounts\your@email.com\_manifest.jsonl --execute
+  python scripts/mail_cleanup.py restore --manifest /path/to/_manifest.jsonl --execute
   ```
 
 ---
@@ -488,16 +526,16 @@ A: No. Mail Agent only **downloads copies** of your emails. It never modifies or
 **Q: Can I use this with multiple email accounts?**
 A: Yes. Run the sync for each account separately:
 ```
-python scripts\sync_gmail.py --email first@gmail.com --password PASSWORD1
-python scripts\sync_gmail.py --email second@gmail.com --password PASSWORD2
+python scripts/sync_gmail.py --email first@gmail.com --password PASSWORD1
+python scripts/sync_gmail.py --email second@gmail.com --password PASSWORD2
 ```
-Each account gets its own folder under `C:\MailAgentEmails\accounts\`.
+Each account gets its own folder under the mail data directory (see Section 9).
 
 **Q: How much disk space do I need?**
 A: It depends on your email volume and attachments. As a rough guide, 10,000 emails typically use about 1 GB. After cleanup, commercial/promotional emails are removed, which can reduce storage by 50-80%.
 
-**Q: Can I move the email storage to a different drive?**
-A: Yes. Edit the `ARCHIVE_BASE` variable at the top of `scripts/sync_gmail.py` to point to your preferred location (e.g., `D:\MailAgentEmails\accounts`). Also update `ARCHIVE_BASE` in `scripts/mail_cleanup.py`.
+**Q: Can I move the email storage to a different location?**
+A: Yes. Set the `MAIL_AGENT_BASE_DIR` environment variable to your preferred path before running the scripts. Both `sync_gmail.py` and `mail_cleanup.py` will use it automatically.
 
 **Q: Do I need to keep my computer running for sync?**
 A: Only during the actual sync process. For the scheduled monthly sync, your computer needs to be on at the scheduled time (default: 1st of month, 3:00 AM).
@@ -526,6 +564,8 @@ A: Yes. All emails are stored only on your local computer. Nothing is uploaded t
 | **CLI** | Command Line Interface --running programs by typing commands in a text window |
 | **2-Step Verification** | An extra security layer requiring both a password and a phone confirmation to sign in |
 | **Task Scheduler** | A built-in Windows tool that runs programs automatically at set times |
+| **LaunchAgent** | The macOS equivalent of Task Scheduler --runs programs on a schedule |
+| **Keychain** | The macOS credential store (equivalent to Windows DPAPI) |
 
 ---
 

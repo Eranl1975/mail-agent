@@ -498,7 +498,16 @@ def generate_pdf():
 
     # Also copy to the local email archive folder so the user always has it
     import shutil
-    LOCAL_COPY = Path(r"C:\MailAgentEmails\Mail_Agent_User_Manual.pdf")
+    import sys
+    if sys.platform == "win32":
+        local_root = Path(r"C:\MailAgentEmails")
+    elif sys.platform == "darwin":
+        local_root = Path.home() / "Library" / "Application Support" / "MailAgent" / "emails"
+    else:
+        import os
+        xdg = os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))
+        local_root = Path(xdg) / "mailagent" / "emails"
+    LOCAL_COPY = local_root / "Mail_Agent_User_Manual.pdf"
     if LOCAL_COPY.parent.exists():
         shutil.copy2(str(OUTPUT_PDF), str(LOCAL_COPY))
         print(f"Local copy updated: {LOCAL_COPY}")

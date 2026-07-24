@@ -306,7 +306,7 @@ async fn get_raw_mime(
         other => return Err(format!("unknown provider: {other}")),
     };
 
-    // Save to disk — C:\MailAgentEmails\accounts\{account_id}\{message_id}.eml
+    // Save to disk — {mail_data_dir}/{account_id}/{message_id}.eml
     let mail_dir = app_handle.state::<MailDataDir>();
     let msg_dir = mail_dir.0.join(account_id);
     std::fs::create_dir_all(&msg_dir).map_err(|e| format!("create dir: {e}"))?;

@@ -2547,7 +2547,7 @@ dependencies = [
 
 [[package]]
 name = "mail-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2556,6 +2556,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chrono",
+ "dirs",
  "dunce",
  "futures",
  "hex",
