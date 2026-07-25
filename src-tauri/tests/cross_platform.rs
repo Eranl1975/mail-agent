@@ -45,7 +45,8 @@ fn mail_data_dir_is_macos_app_support() {
     );
     // Should be under ~/Library/Application Support/
     assert!(
-        dir.to_string_lossy().contains("Library/Application Support"),
+        dir.to_string_lossy()
+            .contains("Library/Application Support"),
         "macOS path must be under Library/Application Support, got: {}",
         dir.display()
     );
@@ -73,8 +74,7 @@ fn keyring_roundtrip() {
     let user = "cross-platform-test";
     let secret = "test-secret-value-12345";
 
-    let entry =
-        keyring::Entry::new(service, user).expect("failed to create keyring entry");
+    let entry = keyring::Entry::new(service, user).expect("failed to create keyring entry");
 
     // Store
     entry
@@ -100,9 +100,7 @@ async fn loopback_listener_binds_on_ephemeral_port() {
         .await
         .expect("failed to bind loopback listener on ephemeral port");
 
-    let addr = listener
-        .local_addr()
-        .expect("failed to get local address");
+    let addr = listener.local_addr().expect("failed to get local address");
 
     assert_eq!(addr.ip(), std::net::Ipv4Addr::LOCALHOST);
     assert!(addr.port() > 0, "ephemeral port must be > 0");

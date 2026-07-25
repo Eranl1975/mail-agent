@@ -111,8 +111,12 @@ pub fn run() {
             // macOS:   ~/Library/Application Support/MailAgent/emails/accounts/
             // Linux:   ~/.local/share/mailagent/emails/accounts/
             let mail_data_dir = resolve_mail_data_dir();
-            std::fs::create_dir_all(&mail_data_dir)
-                .unwrap_or_else(|e| panic!("failed to create mail data dir {}: {e}", mail_data_dir.display()));
+            std::fs::create_dir_all(&mail_data_dir).unwrap_or_else(|e| {
+                panic!(
+                    "failed to create mail data dir {}: {e}",
+                    mail_data_dir.display()
+                )
+            });
             app.manage(MailDataDir(mail_data_dir));
 
             let db_path = app_dir.join("mail_agent.db");
