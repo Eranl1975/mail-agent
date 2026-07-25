@@ -38,13 +38,19 @@ pub fn resolve_mail_data_dir() -> std::path::PathBuf {
     #[cfg(target_os = "macos")]
     {
         dirs::data_dir()
-            .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support"))
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                    .join("Library/Application Support")
+            })
             .join("MailAgent/emails/accounts")
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         dirs::data_dir()
-            .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/share"))
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                    .join(".local/share")
+            })
             .join("mailagent/emails/accounts")
     }
 }
