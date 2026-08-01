@@ -156,9 +156,10 @@ jobs:
       - name: Generate SBOM
         run: syft . -o spdx-json=sbom.spdx.json
       - name: Upload SBOM to release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: sbom.spdx.json
-          tag_name: ${{ github.ref_name }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Find the draft release for this tag and upload the SBOM
+          RELEASE_TAG="${{ github.ref_name }}"
+          gh release upload "$RELEASE_TAG" sbom.spdx.json --clobber || \
+            echo "::warning::Could not upload SBOM — release may not exist yet for $RELEASE_TAG"
