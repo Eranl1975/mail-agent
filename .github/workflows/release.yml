@@ -128,23 +128,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # ── Updater signing (all platforms) ───────────────────────────────
-          # Generate keypair once: cargo tauri signer generate -w ~/.tauri/mail-agent.key
-          # Store privkey in TAURI_SIGNING_PRIVATE_KEY secret; pubkey in tauri.conf.json.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # ── macOS code signing + notarization ─────────────────────────────
-          # APPLE_CERTIFICATE: base64-encoded .p12 exported from Keychain
-          # APPLE_CERTIFICATE_PASSWORD: .p12 export password
-          # APPLE_SIGNING_IDENTITY: "Developer ID Application: Name (TEAMID)"
-          # APPLE_ID: Apple ID email used for notarization
-          # APPLE_PASSWORD: App-specific password (appleid.apple.com → Security)
-          # APPLE_TEAM_ID: 10-char team ID from developer.apple.com
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Mail Agent ${{ github.ref_name }}
@@ -153,6 +138,11 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+          # macOS code signing + notarization: configure these repo secrets
+          # when you have an Apple Developer certificate. Until then, builds
+          # are ad-hoc signed. See docs/macos-signing-setup.md.
+          # Secrets needed: APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD,
+          # APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
 
   # ── SBOM ──────────────────────────────────────────────────────────────────
   sbom:
