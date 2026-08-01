@@ -1,6 +1,6 @@
 # Mail Agent --User Manual
 
-**Version 0.3.0** | Last updated: July 2026
+**Version 0.3.0** | Last updated: August 2026
 
 ---
 
@@ -47,88 +47,105 @@ Mail Agent is a **free, open-source desktop tool** that downloads all your email
 
 ## 2. System Requirements
 
-| Requirement | Windows | macOS |
-|-------------|---------|-------|
-| **Operating system** | Windows 10 or 11 | macOS 10.15 (Catalina) or newer |
-| **Python** | 3.10+ ([download](https://www.python.org/downloads/)) | 3.10+ (pre-installed on macOS or via Homebrew) |
-| **Git** | [download](https://git-scm.com/downloads) | Pre-installed with Xcode CLI tools |
-| **Disk space** | 1 GB per 10,000 emails (approximate) | Same |
-| **Internet** | Required during sync; not needed after download | Same |
-| **RAM** | 4 GB minimum (8 GB recommended) | Same |
+| Requirement | Windows | macOS | Linux |
+|-------------|---------|-------|-------|
+| **Operating system** | Windows 10 or 11 | macOS 10.15 (Catalina) or newer | Ubuntu 22.04+, Fedora 38+, Arch |
+| **Python** | 3.10+ | 3.10+ | 3.10+ |
+| **Disk space** | 1 GB per 10,000 emails (approximate) | Same | Same |
+| **Internet** | Required during setup and sync | Same | Same |
+| **RAM** | 4 GB minimum (8 GB recommended) | Same | Same |
 
-### How to check if Python is installed
-
-**Windows:**
-1. Press `Win + R`, type `cmd`, press Enter
-2. Type: `python --version`
-3. If you see `Python 3.10.x` or higher, you're ready
-4. If not, download Python from https://www.python.org/downloads/
-   - **Important:** During installation, check the box **"Add Python to PATH"**
-
-**macOS:**
-1. Open **Terminal** (Spotlight -> type "Terminal")
-2. Type: `python3 --version`
-3. If you see `Python 3.10.x` or higher, you're ready
-4. If not, install via Homebrew: `brew install python`
-   - Or download from https://www.python.org/downloads/
-
-### How to check if Git is installed
-
-**Windows:**
-1. In the same command prompt, type: `git --version`
-2. If you see a version number, you're ready
-3. If not, download Git from https://git-scm.com/downloads
-
-**macOS:**
-1. In Terminal, type: `git --version`
-2. If prompted to install Xcode Command Line Tools, click **Install**
-3. After installation, Git will be available
+> **Note:** You do NOT need to install prerequisites manually. The automated setup script (Section 3) installs everything for you.
 
 ---
 
 ## 3. Installation
 
-### Step 1: Download the project
+Mail Agent includes automated setup scripts that install all prerequisites and dependencies with a single command. The scripts detect what is already installed and only install what is missing.
 
-**Windows:** Open a command prompt (`Win + R` -> `cmd` -> Enter):
+### Quick Install (recommended)
+
+#### Windows
+
+1. Open **PowerShell** (press `Win + X`, choose "Windows PowerShell" or "Terminal")
+2. Run:
 ```
 git clone https://github.com/Eranl1975/mail-agent.git
 cd mail-agent
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
 
-**macOS:** Open Terminal:
+**Alternative:** If you prefer, double-click `scripts\setup.bat` in File Explorer (right-click -> "Run as administrator" for best results).
+
+#### macOS
+
+1. Open **Terminal** (Spotlight -> type "Terminal")
+2. Run:
 ```
 git clone https://github.com/Eranl1975/mail-agent.git
 cd mail-agent
+bash scripts/setup.sh
 ```
 
-This creates a folder called `mail-agent` with all the project files.
+#### Linux (Ubuntu/Debian, Fedora, Arch)
 
-### Step 2: Verify installation
-
-**Windows:**
+1. Open a terminal
+2. Run:
 ```
-dir scripts\sync_gmail.py
-dir scripts\mail_cleanup.py
-```
-
-**macOS:**
-```
-ls scripts/sync_gmail.py scripts/mail_cleanup.py
+git clone https://github.com/Eranl1975/mail-agent.git
+cd mail-agent
+bash scripts/setup.sh
 ```
 
-You should see both files listed. If you do, installation is complete.
+### What the setup script installs
+
+The setup script automatically checks for and installs (if missing):
+
+| Tool | Purpose | Windows | macOS | Linux |
+|------|---------|---------|-------|-------|
+| **Python 3.10+** | Runs email sync and cleanup scripts | via winget | via Homebrew | via apt/dnf/pacman |
+| **Git** | Version control | via winget | via Xcode CLT | via package manager |
+| **Node.js 22** | Builds the desktop app frontend | via winget | via Homebrew | via NodeSource |
+| **Rust** | Builds the desktop app backend | via rustup | via rustup | via rustup |
+| **Perl** | Builds SQLCipher (encryption library) | Strawberry Perl via winget | Pre-installed | Pre-installed |
+| **C/C++ compiler** | Compiles native code | VS Build Tools via winget | via Xcode CLT | via build-essential/gcc |
+| **System libraries** | WebKitGTK, GTK3, libsecret, etc. | N/A | N/A | via package manager |
+| **Python packages** | fpdf2, markdown (PDF generation) | via pip | via pip | via pip |
+| **npm packages** | Frontend dependencies | via npm ci | via npm ci | via npm ci |
+| **macOS icon** | Application icon (icon.icns) | N/A | Generated from icon.png | N/A |
+
+At the end, the script runs a health check to confirm everything is installed correctly.
+
+### Manual installation (advanced)
+
+If you prefer to install prerequisites yourself, you need:
+
+1. **Python 3.10+** -- https://www.python.org/downloads/ (Windows: check "Add Python to PATH")
+2. **Git** -- https://git-scm.com/downloads
+3. **Node.js 22+** -- https://nodejs.org/
+4. **Rust 1.80+** -- https://rustup.rs/
+5. **Windows only:** Strawberry Perl -- https://strawberryperl.com/
+6. **Windows only:** Visual Studio Build Tools 2022 (C++ workload) -- https://visualstudio.microsoft.com/visual-cpp-build-tools/
+7. **Linux only:** System libraries (see `scripts/setup.sh` for the full list per distro)
+
+Then run:
+```
+cd mail-agent
+pip install fpdf2 markdown
+npm ci
+```
 
 ### Updating to a newer version
 
-When a new version is released, open a command prompt in the `mail-agent` folder and run:
+When a new version is released, open a terminal in the `mail-agent` folder and run:
 
 ```
 cd mail-agent
 git pull
+npm ci
 ```
 
-This downloads the latest changes.
+This downloads the latest changes and updates dependencies.
 
 ---
 
@@ -360,22 +377,58 @@ Both run on the **1st of every month at 3:00 AM**. Your computer must be on at t
 
 ## 8. Using the Desktop Application
 
-Mail Agent also includes a desktop application with a graphical interface (GUI). This is currently in early development.
+Mail Agent includes a desktop application with a graphical interface (GUI). After running the setup script (Section 3), all prerequisites are already installed.
 
 ### Building the Desktop App
 
-If you want to try the desktop app:
+Open a terminal in the `mail-agent` folder and run:
 
-1. Install Node.js (https://nodejs.org/) --version 18 or newer
-2. Install Rust (https://rustup.rs/)
-3. Open a command prompt in the `mail-agent` folder:
-   ```
-   npm install
-   npm run build
-   ```
-4. The built application will be in `src-tauri/target/release/`
+```
+npm run build
+```
 
-> **Note:** The desktop app is in active development. For now, the command-line scripts (`sync_gmail.py` and `mail_cleanup.py`) are the most reliable way to use Mail Agent.
+This compiles the Rust backend, builds the React frontend, and packages everything into a platform-specific installer. The build takes 5-15 minutes depending on your computer.
+
+### Where to find the installer
+
+After a successful build, the installer is located at:
+
+| Platform | Installer location | Format |
+|----------|-------------------|--------|
+| **Windows** | `src-tauri/target/release/bundle/msi/` | `.msi` (recommended) |
+| **Windows** | `src-tauri/target/release/bundle/nsis/` | `.exe` (NSIS installer) |
+| **macOS** | `src-tauri/target/release/bundle/dmg/` | `.dmg` |
+| **macOS** | `src-tauri/target/release/bundle/macos/` | `.app` (direct) |
+| **Linux** | `src-tauri/target/release/bundle/appimage/` | `.AppImage` |
+| **Linux** | `src-tauri/target/release/bundle/deb/` | `.deb` (Debian/Ubuntu) |
+
+### Installing the built app
+
+**Windows:**
+- Double-click the `.msi` file and follow the wizard
+- Or run the `.exe` NSIS installer
+- The app appears in your Start Menu as "Mail Agent"
+
+**macOS:**
+- Double-click the `.dmg` file
+- Drag "Mail Agent" to the Applications folder
+- First launch: right-click -> Open (bypasses Gatekeeper for unsigned builds)
+
+**Linux:**
+- AppImage: `chmod +x Mail-Agent_*.AppImage && ./Mail-Agent_*.AppImage`
+- Debian/Ubuntu: `sudo dpkg -i mail-agent_*.deb`
+
+### Development mode
+
+To run the app in development mode with hot-reload:
+
+```
+npm run dev
+```
+
+This opens the app with live-reloading for both frontend and backend changes.
+
+> **Note:** The desktop app is in active development. The command-line scripts (`sync_gmail.py` and `mail_cleanup.py`) remain the most reliable way to use Mail Agent for email sync and cleanup.
 
 ---
 
@@ -387,6 +440,7 @@ All emails are stored locally on your computer at:
 |----------|----------|
 | **Windows** | `C:\MailAgentEmails\accounts\your@email.com\` |
 | **macOS** | `~/Library/Application Support/MailAgent/emails/accounts/your@email.com/` |
+| **Linux** | `~/.local/share/mailagent/emails/accounts/your@email.com/` |
 
 Each sender gets their own folder. Inside each folder you'll find:
 - `.eml` files (raw email)
@@ -501,8 +555,8 @@ If Python is installed but not found, try `python3` or `py` instead of `python`.
 
 **Solution:**
 1. Your computer must be **turned on** at the scheduled time (default: 1st of month, 3:00 AM)
-2. Open Task Scheduler (`Win + R` → `taskschd.msc`) and check the task status
-3. Right-click the task → **Run** to test it manually
+2. **Windows:** Open Task Scheduler (`Win + R` -> `taskschd.msc`) and check the task status. Right-click the task -> **Run** to test it manually.
+3. **macOS:** Run `launchctl list | grep mailagent` to check if the agent is loaded. Test manually with `launchctl start com.mailagent.sync.YOUR_EMAIL`.
 4. Check that the credentials file path in the task is correct
 
 ---

@@ -10,6 +10,29 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [0.3.0] — 2026-08-01
+
+### Added
+
+#### Automated cross-platform installation
+- `scripts/setup.ps1` — one-command Windows setup: auto-installs Python 3.12, Git, Node.js 22, Rust, Strawberry Perl, and VS Build Tools via winget; installs pip and npm dependencies; runs health check
+- `scripts/setup.sh` — one-command macOS/Linux setup: auto-installs prerequisites via Homebrew (macOS), apt/dnf/pacman (Linux); installs Rust via rustup, Node.js via NodeSource; generates macOS `icon.icns` from `icon.png`; installs pip and npm dependencies; runs health check
+- `scripts/setup.bat` — Windows CMD wrapper that launches the PowerShell setup script (double-click friendly)
+- macOS `icon.icns` auto-generation from `icon.png` using built-in `sips` + `iconutil` tools
+
+#### Linux support
+- Linux added to system requirements table and storage locations in user manual
+- Setup script supports Ubuntu/Debian (apt), Fedora/RHEL (dnf), and Arch Linux (pacman)
+- Automatic installation of Tauri system libraries (WebKitGTK, GTK3, libsecret, etc.)
+
+### Changed
+- User manual Section 3 (Installation) completely rewritten with one-command quick install for all platforms
+- User manual Section 8 (Desktop Application) expanded with build instructions, installer locations, and per-platform install steps
+- User manual Section 9 (Storage) now includes Linux path
+- User manual troubleshooting updated with macOS/Linux scheduler instructions
+
+---
+
 ## [0.2.0] — 2026-07-24
 
 ### Added
@@ -109,6 +132,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Gmail and Microsoft providers require OAuth app registration by the operator
 - Tauri updater not yet activated — see `docs/updater-setup.md` for one-time key generation
 
-[Unreleased]: https://github.com/Eranl1975/mail-agent/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Eranl1975/mail-agent/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Eranl1975/mail-agent/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Eranl1975/mail-agent/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Eranl1975/mail-agent/releases/tag/v0.1.0

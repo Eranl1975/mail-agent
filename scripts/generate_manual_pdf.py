@@ -476,7 +476,7 @@ def generate_pdf():
     pdf.set_text_color(136, 136, 136)
     pdf.cell(
         w=0,
-        text=f"Last updated: July 2026",
+        text=f"Last updated: August 2026",
         align="C", new_x="LMARGIN", new_y="NEXT",
     )
 
