@@ -45,6 +45,13 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: npm ci + frontend build + test
+        run: |
+          npm ci
+          npm run frontend:build
+          npm run typecheck
+          npm run test
+
       - name: cargo fmt --check
         working-directory: src-tauri
         run: cargo fmt --check
@@ -56,12 +63,6 @@ jobs:
       - name: cargo test
         working-directory: src-tauri
         run: cargo test --all-features
-
-      - name: npm ci + frontend test
-        run: |
-          npm ci
-          npm run typecheck
-          npm run test
 
       - name: Regenerate user manual PDF
         run: |
