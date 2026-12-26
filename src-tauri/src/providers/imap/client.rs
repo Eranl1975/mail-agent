@@ -394,6 +394,8 @@ impl MailProvider for ImapProvider {
         Ok(SyncDelta {
             added,
             removed: Vec::new(), // IMAP without CONDSTORE cannot cheaply detect deletions
+            left_inbox: Vec::new(),
+            full: false,
             next_cursor,
         })
     }

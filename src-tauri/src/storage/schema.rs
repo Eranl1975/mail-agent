@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS messages (
     classification  TEXT,                       -- taxonomy folder path
     urgency         TEXT,                       -- low | normal | high | urgent
     action_needed   INTEGER NOT NULL DEFAULT 0,
-    retention_state TEXT NOT NULL DEFAULT 'active', -- active | archived | deleted
+    retention_state TEXT NOT NULL DEFAULT 'active', -- active | archived | deleted (by the user) | removed (by a sync)
     eml_path        TEXT,                       -- relative path to .eml file
     content_hash    TEXT,                       -- SHA-256 of raw MIME
     is_read         INTEGER NOT NULL DEFAULT 0,

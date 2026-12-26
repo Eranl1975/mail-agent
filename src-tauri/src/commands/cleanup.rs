@@ -130,26 +130,64 @@ fn build_args(
     Ok(args)
 }
 
+/// Build the arguments, asking `confirm` first when mail would be deleted for good.
+fn approved_args(
+    mode: &str,
+    dry_run: bool,
+    account: Option<&str>,
+    limit: Option<u32>,
+    confirm: impl FnOnce(&str) -> bool,
+) -> Result<Vec<String>, String> {
+    if mode != "delete" || dry_run {
+        return build_args(mode, dry_run, account, limit, false);
+    }
+    // Refuse a bad request before asking the user about it
+    let args = build_args(mode, dry_run, account, limit, true)?;
+    if !confirm(account.unwrap_or_default()) {
+        return Err("permanent deletion was not approved".to_string());
+    }
+    Ok(args)
+}
+
+/// Ask the user in a native dialog. Must not run on the main thread.
+fn confirm_delete(app: &tauri::AppHandle, account: &str) -> bool {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+    app.dialog()
+        .message(format!(
+            "Permanently delete the quarantined mail of {account} that is past the \
+             retention period?\n\nThis cannot be undone."
+        ))
+        .title("Mail Agent")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Delete permanently".into(),
+            "Cancel".into(),
+        ))
+        .blocking_show()
+}
+
 /// Invoke the Python cleanup script from the Tauri UI.
 ///
 /// The `mode` argument is validated against a fixed allowlist.
 /// No user-provided strings are passed directly to the shell.
-/// `delete` without `dry_run` requires `user_approved = true`.
+/// `delete` without `dry_run` is approved by the user in a native dialog. The
+/// renderer cannot open, answer or skip it.
 #[tauri::command]
 pub async fn run_cleanup(
+    app: tauri::AppHandle,
     mode: String,
     dry_run: bool,
     account: Option<String>,
     limit: Option<u32>,
-    user_approved: Option<bool>,
 ) -> Result<String, String> {
     let mut args = vec![find_script()?.to_string_lossy().to_string()];
-    args.extend(build_args(
+    args.extend(approved_args(
         &mode,
         dry_run,
         account.as_deref(),
         limit,
-        user_approved.unwrap_or(false),
+        |account| confirm_delete(&app, account),
     )?);
 
     let python = find_python()?;
@@ -179,7 +217,7 @@ pub async fn run_cleanup(
 
 #[cfg(test)]
 mod tests {
-    use super::build_args;
+    use super::{approved_args, build_args};
 
     const ACCT: Option<&str> = Some("a@example.com");
 
@@ -207,6 +245,18 @@ mod tests {
         assert!(build_args("delete", false, ACCT, None, false).is_err());
         assert!(build_args("delete", false, ACCT, None, true).is_ok());
         assert!(build_args("delete", true, ACCT, None, false).is_ok());
+    }
+
+    #[test]
+    fn only_the_dialog_can_approve_a_permanent_delete() {
+        assert!(approved_args("delete", false, ACCT, None, |_| false).is_err());
+        let args = approved_args("delete", false, ACCT, None, |a| a == "a@example.com");
+        assert!(args.unwrap().contains(&"--execute".to_owned()));
+        // Nothing to approve: a preview, another mode, a request that is refused anyway
+        let never = |_: &str| -> bool { panic!("asked without need") };
+        assert!(approved_args("delete", true, ACCT, None, never).is_ok());
+        assert!(approved_args("quarantine", false, ACCT, None, never).is_ok());
+        assert!(approved_args("delete", false, None, None, never).is_err());
     }
 
     #[test]

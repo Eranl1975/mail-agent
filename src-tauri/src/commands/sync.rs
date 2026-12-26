@@ -7,7 +7,10 @@ use crate::providers::{
     microsoft::client::MicrosoftProvider,
     traits::MailProvider,
 };
-use crate::storage::{db::Database, messages::NewMessage};
+use crate::storage::{
+    db::Database,
+    messages::{NewMessage, Removals},
+};
 
 /// Core sync logic — called by both the IPC command and the background scheduler.
 pub async fn run_sync(
@@ -86,7 +89,11 @@ pub async fn run_sync(
         .apply_sync(
             account_id,
             &new_messages,
-            &delta.removed,
+            &Removals {
+                deleted: &delta.removed,
+                left_inbox: &delta.left_inbox,
+                all_except_added: delta.full,
+            },
             delta.next_cursor.as_deref(),
         )
         .map_err(|e| format!("sync not stored, will retry from the same point: {e}"))?;

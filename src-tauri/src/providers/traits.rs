@@ -72,6 +72,11 @@ pub struct SyncDelta {
     pub added: Vec<MessageEnvelope>,
     /// Provider-side IDs of removed messages
     pub removed: Vec<String>,
+    /// Provider-side IDs of messages that still exist but are not in the inbox
+    /// any more. Messages that this app moved to another folder are kept.
+    pub left_inbox: Vec<String>,
+    /// `added` is the whole inbox: local inbox messages missing from it are gone
+    pub full: bool,
     /// Opaque cursor for next delta query
     pub next_cursor: Option<String>,
 }

@@ -69,6 +69,20 @@ pub struct MessageQuery {
     pub offset: u32,
 }
 
+/// What one sync found to be gone.
+#[derive(Default)]
+pub struct Removals<'a> {
+    pub deleted: &'a [String],
+    pub left_inbox: &'a [String],
+    /// The sync listed the whole inbox, so any other inbox message is gone too
+    pub all_except_added: bool,
+}
+
+// Set by a sync, unlike 'deleted', which is the user's own choice in this app.
+// A removed message that returns to the inbox is active again; a deleted one is not.
+const MARK_REMOVED: &str = "UPDATE messages SET retention_state = 'removed'
+     WHERE account_id = ?1 AND retention_state != 'deleted'";
+
 impl Database {
     /// Store one sync result: new messages, removals and the next cursor.
     ///
@@ -79,7 +93,7 @@ impl Database {
         &self,
         account_id: &str,
         added: &[NewMessage],
-        removed: &[String],
+        removals: &Removals<'_>,
         next_cursor: Option<&str>,
     ) -> AppResult<Vec<String>> {
         let mut conn = self.lock();
@@ -88,11 +102,30 @@ impl Database {
             .iter()
             .map(|msg| upsert_message(&tx, msg))
             .collect::<AppResult<Vec<_>>>()?;
-        for provider_msg_id in removed {
+        for provider_msg_id in removals.deleted {
             tx.execute(
-                "UPDATE messages SET retention_state = 'deleted'
-                 WHERE account_id = ?1 AND provider_msg_id = ?2",
+                &format!("{MARK_REMOVED} AND provider_msg_id = ?2"),
                 params![account_id, provider_msg_id],
+            )?;
+        }
+        // Messages that were moved to another folder in this app stay visible there
+        for provider_msg_id in removals.left_inbox {
+            tx.execute(
+                &format!("{MARK_REMOVED} AND provider_msg_id = ?2 AND lower(folder) = 'inbox'"),
+                params![account_id, provider_msg_id],
+            )?;
+        }
+        if removals.all_except_added {
+            let present: Vec<&str> = added.iter().map(|m| m.provider_msg_id.as_str()).collect();
+            tx.execute(
+                &format!(
+                    "{MARK_REMOVED} AND lower(folder) = 'inbox'
+                     AND provider_msg_id NOT IN (SELECT value FROM json_each(?2))"
+                ),
+                params![
+                    account_id,
+                    serde_json::to_string(&present).unwrap_or_default()
+                ],
             )?;
         }
         if let Some(cursor) = next_cursor {
@@ -131,7 +164,8 @@ impl Database {
     }
 
     pub fn list_messages(&self, query: &MessageQuery) -> AppResult<Vec<Message>> {
-        let mut conditions: Vec<String> = vec!["retention_state != 'deleted'".to_owned()];
+        let mut conditions: Vec<String> =
+            vec!["retention_state NOT IN ('deleted', 'removed')".to_owned()];
         let mut vals: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
         if let Some(acc) = &query.account_id {
@@ -295,6 +329,8 @@ fn upsert_message(conn: &rusqlite::Connection, msg: &NewMessage) -> AppResult<St
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(account_id, provider_msg_id) DO UPDATE SET
            folder = excluded.folder,
+           retention_state = CASE retention_state
+             WHEN 'removed' THEN 'active' ELSE retention_state END,
            is_read = is_read -- preserve read state on re-sync
         ",
         params![
@@ -378,11 +414,73 @@ mod tests {
     fn count(db: &Database) -> i64 {
         db.lock()
             .query_row(
-                "SELECT COUNT(*) FROM messages WHERE retention_state != 'deleted'",
+                "SELECT COUNT(*) FROM messages WHERE retention_state = 'active'",
                 [],
                 |r| r.get(0),
             )
             .unwrap()
+    }
+
+    fn deleted(ids: &[String]) -> Removals<'_> {
+        Removals {
+            deleted: ids,
+            ..Default::default()
+        }
+    }
+
+    fn visible(db: &Database) -> Vec<String> {
+        let conn = db.lock();
+        let mut q = conn
+            .prepare(
+                "SELECT provider_msg_id FROM messages WHERE retention_state = 'active' ORDER BY 1",
+            )
+            .unwrap();
+        let rows = q.query_map([], |r| r.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    }
+
+    #[test]
+    fn a_full_sync_removes_what_is_gone_from_the_inbox_only() {
+        let db = Database::open_in_memory();
+        let (a, b) = (account(&db, "a"), account(&db, "b"));
+        let batch = ["1", "2", "3"].map(|id| message(&a, id));
+        let ids = db
+            .apply_sync(&a, &batch, &Removals::default(), Some("1"))
+            .unwrap();
+        db.apply_sync(&b, &[message(&b, "9")], &Removals::default(), Some("1"))
+            .unwrap();
+        db.update_message_folder(&ids[1], "Work").unwrap();
+        let full = Removals {
+            all_except_added: true,
+            ..Default::default()
+        };
+        db.apply_sync(&a, &[message(&a, "3")], &full, Some("2"))
+            .unwrap();
+        assert_eq!(visible(&db), ["2", "3", "9"]);
+        db.apply_sync(&a, &[], &full, Some("3")).unwrap();
+        assert_eq!(visible(&db), ["2", "9"]);
+    }
+
+    #[test]
+    fn a_message_that_returns_is_visible_unless_the_user_deleted_it() {
+        let db = Database::open_in_memory();
+        let acc = account(&db, "a");
+        let batch = ["1", "2", "3"].map(|id| message(&acc, id));
+        let ids = db
+            .apply_sync(&acc, &batch, &Removals::default(), None)
+            .unwrap();
+        db.soft_delete_by_id(&ids[1]).unwrap();
+        db.update_message_folder(&ids[2], "Work").unwrap();
+        let out = ["1".into(), "2".into(), "3".into()];
+        let left = Removals {
+            left_inbox: &out,
+            ..Default::default()
+        };
+        db.apply_sync(&acc, &[], &left, None).unwrap();
+        assert_eq!(visible(&db), ["3"]);
+        db.apply_sync(&acc, &batch[..2], &Removals::default(), None)
+            .unwrap();
+        assert_eq!(visible(&db), ["1", "3"]);
     }
 
     #[test]
@@ -393,13 +491,14 @@ mod tests {
             .apply_sync(
                 &acc,
                 &[message(&acc, "1"), message(&acc, "2")],
-                &[],
+                &Removals::default(),
                 Some("2"),
             )
             .unwrap();
         assert_eq!(ids.len(), 2);
         assert_eq!(cursor(&db, &acc).as_deref(), Some("2"));
-        db.apply_sync(&acc, &[], &["1".into()], Some("3")).unwrap();
+        db.apply_sync(&acc, &[], &deleted(&["1".into()]), Some("3"))
+            .unwrap();
         assert_eq!((count(&db), cursor(&db, &acc).as_deref()), (1, Some("3")));
     }
 
@@ -407,7 +506,8 @@ mod tests {
     fn a_failed_message_keeps_the_old_cursor_and_can_be_retried() {
         let db = Database::open_in_memory();
         let acc = account(&db, "a");
-        db.apply_sync(&acc, &[], &[], Some("10")).unwrap();
+        db.apply_sync(&acc, &[], &Removals::default(), Some("10"))
+            .unwrap();
         db.lock()
             .execute_batch(
                 "CREATE TRIGGER fail BEFORE INSERT ON messages WHEN NEW.provider_msg_id = '12'
@@ -415,11 +515,14 @@ mod tests {
             )
             .unwrap();
         let batch = [message(&acc, "11"), message(&acc, "12")];
-        assert!(db.apply_sync(&acc, &batch, &[], Some("12")).is_err());
+        assert!(db
+            .apply_sync(&acc, &batch, &Removals::default(), Some("12"))
+            .is_err());
         assert_eq!((count(&db), cursor(&db, &acc).as_deref()), (0, Some("10")));
 
         db.lock().execute_batch("DROP TRIGGER fail").unwrap();
-        db.apply_sync(&acc, &batch, &[], Some("12")).unwrap();
+        db.apply_sync(&acc, &batch, &Removals::default(), Some("12"))
+            .unwrap();
         assert_eq!((count(&db), cursor(&db, &acc).as_deref()), (2, Some("12")));
     }
 
@@ -427,7 +530,7 @@ mod tests {
     fn a_failed_removal_keeps_the_old_cursor() {
         let db = Database::open_in_memory();
         let acc = account(&db, "a");
-        db.apply_sync(&acc, &[message(&acc, "1")], &[], Some("1"))
+        db.apply_sync(&acc, &[message(&acc, "1")], &Removals::default(), Some("1"))
             .unwrap();
         db.lock()
             .execute_batch(
@@ -435,7 +538,9 @@ mod tests {
                  BEGIN SELECT RAISE(ABORT, 'simulated'); END;",
             )
             .unwrap();
-        assert!(db.apply_sync(&acc, &[], &["1".into()], Some("2")).is_err());
+        assert!(db
+            .apply_sync(&acc, &[], &deleted(&["1".into()]), Some("2"))
+            .is_err());
         assert_eq!(cursor(&db, &acc).as_deref(), Some("1"));
     }
 
@@ -445,8 +550,12 @@ mod tests {
         let db = Database::open_in_memory();
         let (a, b) = (account(&db, "a"), account(&db, "b"));
         // The same IMAP UID exists in both mailboxes
-        let ida = db.apply_sync(&a, &[message(&a, "7")], &[], None).unwrap();
-        let idb = db.apply_sync(&b, &[message(&b, "7")], &[], None).unwrap();
+        let ida = db
+            .apply_sync(&a, &[message(&a, "7")], &Removals::default(), None)
+            .unwrap();
+        let idb = db
+            .apply_sync(&b, &[message(&b, "7")], &Removals::default(), None)
+            .unwrap();
         assert!(message_of_account(&db, &a, &ida[0]).is_ok());
         let err = message_of_account(&db, &a, &idb[0]).unwrap_err();
         assert!(err.contains("does not belong"), "{err}");

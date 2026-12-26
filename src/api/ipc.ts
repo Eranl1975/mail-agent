@@ -113,15 +113,14 @@ export const exportMessages = (params: {
 
 // ── Cleanup ──────────────────────────────────────────────────────────────────
 
+/** "delete" without dryRun asks the user in a native dialog. */
 export const runCleanup = (
   mode: "scan" | "report" | "quarantine" | "restore" | "delete" | "stats" | "auto-cleanup",
   dryRun: boolean,
   account?: string,
   limit?: number,
-  /** Required for "delete" when dryRun is false. Set only after the user confirmed. */
-  userApproved = false,
 ): Promise<string> =>
-  invoke("run_cleanup", { mode, dryRun, account, limit, userApproved });
+  invoke("run_cleanup", { mode, dryRun, account, limit });
 
 // ── Settings ──────────────────────────────────────────────────────────────────
 

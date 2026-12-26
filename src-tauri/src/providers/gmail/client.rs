@@ -129,6 +129,8 @@ impl GmailApi for AccountApi<'_> {
     }
 }
 
+const INBOX: &str = "INBOX";
+
 /// Fetch every page of a list endpoint.
 async fn fetch_pages<T: serde::de::DeserializeOwned>(
     api: &dyn GmailApi,
@@ -191,24 +193,57 @@ async fn full_sync(api: &dyn GmailApi) -> AppResult<SyncDelta> {
             .map(|m| id_envelope(m.id))
             .collect(),
         removed: vec![],
+        left_inbox: vec![],
+        full: true,
         next_cursor: Some(profile.history_id),
     })
 }
 
+async fn fetch_history(
+    api: &dyn GmailApi,
+    history_id: &str,
+    filter: &[(&str, &str)],
+) -> AppResult<Vec<HistoryResponse>> {
+    let mut params = vec![("startHistoryId", history_id), ("maxResults", "500")];
+    params.extend_from_slice(filter);
+    fetch_pages(api, "/history", &params).await
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    Added,
+    LeftInbox,
+    Deleted,
+}
+
 async fn incremental_sync(api: &dyn GmailApi, history_id: &str) -> AppResult<SyncDelta> {
-    let pages: Vec<HistoryResponse> = match fetch_pages(
-        api,
-        "/history",
-        &[
-            ("startHistoryId", history_id),
-            ("historyTypes", "messageAdded"),
-            ("historyTypes", "messageDeleted"),
-            ("labelId", "INBOX"),
-            ("maxResults", "500"),
-        ],
-    )
-    .await
-    {
+    // A message that lost the INBOX label no longer matches labelId=INBOX, so
+    // removals are asked for without it. They are read second: the cursor comes
+    // from the first answer, so nothing that happens in between is skipped.
+    let result = async {
+        let arrivals = fetch_history(
+            api,
+            history_id,
+            &[
+                ("historyTypes", "messageAdded"),
+                ("historyTypes", "labelAdded"),
+                ("labelId", INBOX),
+            ],
+        )
+        .await?;
+        let removals = fetch_history(
+            api,
+            history_id,
+            &[
+                ("historyTypes", "messageDeleted"),
+                ("historyTypes", "labelRemoved"),
+            ],
+        )
+        .await?;
+        Ok((arrivals, removals))
+    }
+    .await;
+    let (arrivals, removals) = match result {
         // Gmail keeps history for a limited time; an expired ID needs a full sync
         Err(AppError::Provider { message, .. }) if message.starts_with("HTTP 404") => {
             warn!("Gmail history expired — running a full sync");
@@ -217,22 +252,62 @@ async fn incremental_sync(api: &dyn GmailApi, history_id: &str) -> AppResult<Syn
         other => other?,
     };
 
+    let next_cursor = arrivals
+        .iter()
+        .rev()
+        .find_map(|p| p.history_id.clone())
+        .unwrap_or_else(|| history_id.to_owned());
+
+    // Put both answers in the order in which the changes happened
+    let mut changes: Vec<(u64, String, Change)> = Vec::new();
+    for record in arrivals
+        .into_iter()
+        .chain(removals)
+        .flat_map(|p| p.history.unwrap_or_default())
+    {
+        let at = record
+            .id
+            .as_deref()
+            .and_then(|i| i.parse().ok())
+            .unwrap_or(0);
+        let labels = |list: Option<Vec<HistoryLabelChange>>| {
+            list.unwrap_or_default()
+                .into_iter()
+                .filter(|c| c.label_ids.iter().any(|l| l == INBOX))
+                .map(|c| c.message.id)
+        };
+        let messages = |list: Option<Vec<HistoryMessageRef>>| {
+            list.unwrap_or_default().into_iter().map(|m| m.message.id)
+        };
+        let mut push = |id, change| changes.push((at, id, change));
+        messages(record.messages_added).for_each(|id| push(id, Change::Added));
+        labels(record.labels_added).for_each(|id| push(id, Change::Added));
+        labels(record.labels_removed).for_each(|id| push(id, Change::LeftInbox));
+        messages(record.messages_deleted).for_each(|id| push(id, Change::Deleted));
+    }
+    changes.sort_by_key(|c| c.0); // stable
+
+    // Only the last change of each message counts
+    let last: std::collections::HashMap<String, usize> = changes
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.1.clone(), i))
+        .collect();
     let mut delta = SyncDelta {
         added: vec![],
         removed: vec![],
-        next_cursor: Some(history_id.to_owned()),
+        left_inbox: vec![],
+        full: false,
+        next_cursor: Some(next_cursor),
     };
-    for page in pages {
-        if page.history_id.is_some() {
-            delta.next_cursor = page.history_id;
+    for (i, (_, id, change)) in changes.into_iter().enumerate() {
+        if last[&id] != i {
+            continue;
         }
-        for record in page.history.unwrap_or_default() {
-            for a in record.messages_added.unwrap_or_default() {
-                delta.added.push(id_envelope(a.message.id));
-            }
-            for d in record.messages_deleted.unwrap_or_default() {
-                delta.removed.push(d.message.id);
-            }
+        match change {
+            Change::Added => delta.added.push(id_envelope(id)),
+            Change::LeftInbox => delta.left_inbox.push(id),
+            Change::Deleted => delta.removed.push(id),
         }
     }
     Ok(delta)
@@ -277,10 +352,22 @@ struct HistoryResponse {
 
 #[derive(Debug, Deserialize)]
 struct HistoryRecord {
+    id: Option<String>,
     #[serde(rename = "messagesAdded")]
     messages_added: Option<Vec<HistoryMessageRef>>,
     #[serde(rename = "messagesDeleted")]
     messages_deleted: Option<Vec<HistoryMessageRef>>,
+    #[serde(rename = "labelsAdded")]
+    labels_added: Option<Vec<HistoryLabelChange>>,
+    #[serde(rename = "labelsRemoved")]
+    labels_removed: Option<Vec<HistoryLabelChange>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HistoryLabelChange {
+    message: MessageRef,
+    #[serde(rename = "labelIds", default)]
+    label_ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -509,14 +596,33 @@ mod tests {
                 "/history" if self.history_status != 200 => {
                     check_status(self.history_status, Value::Null)
                 }
+                "/history" if !params.contains(&("labelId", "INBOX")) => {
+                    assert!(params.contains(&("historyTypes", "labelRemoved")));
+                    Ok(json!({
+                        "historyId": "960",
+                        "history": [
+                            {"id": "905", "messagesDeleted": [{"message": {"id": "old"}}]},
+                            {"id": "906", "labelsRemoved": [
+                                {"message": {"id": "archived"}, "labelIds": ["INBOX"]},
+                                {"message": {"id": "read"}, "labelIds": ["UNREAD"]}]},
+                            {"id": "907", "labelsRemoved": [
+                                {"message": {"id": "returned"}, "labelIds": ["INBOX"]}]},
+                            {"id": "930", "labelsRemoved": [
+                                {"message": {"id": "brief"}, "labelIds": ["INBOX"]}]}]
+                    }))
+                }
                 "/history" if page.is_none() => Ok(json!({
                     "historyId": "950", "nextPageToken": "p2",
-                    "history": [{"messagesAdded": [{"message": {"id": "new1"}}]}]
+                    "history": [{"id": "901", "messagesAdded": [{"message": {"id": "new1"}}]}]
                 })),
                 "/history" => Ok(json!({
                     "historyId": "950",
-                    "history": [{"messagesAdded": [{"message": {"id": "new2"}}]},
-                                {"messagesDeleted": [{"message": {"id": "old"}}]}]
+                    "history": [
+                        {"id": "902", "messagesAdded": [{"message": {"id": "new2"}},
+                                                        {"message": {"id": "brief"}}]},
+                        {"id": "920", "labelsAdded": [
+                            {"message": {"id": "returned"}, "labelIds": ["INBOX"]},
+                            {"message": {"id": "starred"}, "labelIds": ["STARRED"]}]}]
                 })),
                 other => panic!("unexpected {other}"),
             }
@@ -535,8 +641,10 @@ mod tests {
     async fn incremental_sync_reads_every_page() {
         let delta = incremental_sync(&api(0), "900").await.unwrap();
         let ids: Vec<_> = delta.added.iter().map(|m| &m.provider_msg_id).collect();
-        assert_eq!(ids, ["new1", "new2"]);
+        assert_eq!(ids, ["new1", "new2", "returned"]);
         assert_eq!(delta.removed, ["old"]);
+        assert_eq!(delta.left_inbox, ["archived", "brief"]);
+        assert!(!delta.full);
         assert_eq!(delta.next_cursor.as_deref(), Some("950"));
     }
 
@@ -544,7 +652,8 @@ mod tests {
     async fn expired_history_falls_back_to_a_full_sync() {
         let mut fake = api(120);
         fake.history_status = 404;
-        assert_eq!(incremental_sync(&fake, "1").await.unwrap().added.len(), 120);
+        let delta = incremental_sync(&fake, "1").await.unwrap();
+        assert_eq!((delta.added.len(), delta.full), (120, true));
         fake.history_status = 403;
         assert!(incremental_sync(&fake, "1").await.is_err());
     }

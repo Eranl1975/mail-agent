@@ -97,6 +97,8 @@ pub fn run() {
         // ── Plugins ───────────────────────────────────────────────────────
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_notification::init())
+        // Used from Rust only; the renderer has no permission to call it
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // ── App-level state ───────────────────────────────────────────────
         .setup(|app| {

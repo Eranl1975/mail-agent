@@ -228,6 +228,8 @@ impl MailProvider for MicrosoftProvider {
         Ok(SyncDelta {
             added,
             removed,
+            left_inbox: Vec::new(),
+            full: false,
             next_cursor: final_delta_link,
         })
     }

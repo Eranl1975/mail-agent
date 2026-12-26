@@ -30,7 +30,7 @@ export interface AddAccountResponse {
 // ── Messages ──────────────────────────────────────────────────────────────────
 
 export type Urgency = "low" | "normal" | "high" | "urgent";
-export type RetentionState = "active" | "archived" | "deleted";
+export type RetentionState = "active" | "archived" | "deleted" | "removed";
 
 export interface Message {
   id: string;
