@@ -147,6 +147,7 @@ def test_a_restored_message_that_was_locked_for_a_moment_stays(box, monkeypatch)
 
 
 def test_finds_mail_that_sync_saved_directly_under_the_base_folder(box):
+    box.archive.mkdir(parents=True)  # left from an older setup, and empty
     box.archive = box.root / ACCT / "Shop (news@shop.example)"
     box.mail("a")
     box.run("auto-cleanup", "--account", ACCT)

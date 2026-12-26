@@ -60,12 +60,11 @@ fn quiet_command(program: &str) -> Command {
 /// Folder of an account's mail: `<sender>/*.eml`. The same rule as `account_archive`
 /// in the script: a custom base folder has no `accounts` level.
 fn account_dir(root: &Path, address: &str) -> PathBuf {
-    let path = root.join("accounts").join(address);
     let direct = root.join(address);
-    if !path.exists() && direct.exists() {
+    if direct.exists() {
         direct
     } else {
-        path
+        root.join("accounts").join(address)
     }
 }
 
@@ -363,15 +362,15 @@ mod tests {
     #[test]
     fn a_custom_base_folder_has_no_accounts_level() {
         let root = std::env::temp_dir().join(format!("mail-agent-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(root.join("a@example.com")).unwrap();
-        assert_eq!(
-            account_dir(&root, "a@example.com"),
-            root.join("a@example.com")
-        );
         std::fs::create_dir_all(root.join("accounts/a@example.com")).unwrap();
         assert_eq!(
             account_dir(&root, "a@example.com"),
             root.join("accounts/a@example.com")
+        );
+        std::fs::create_dir_all(root.join("a@example.com")).unwrap();
+        assert_eq!(
+            account_dir(&root, "a@example.com"),
+            root.join("a@example.com")
         );
         std::fs::remove_dir_all(root).unwrap();
     }

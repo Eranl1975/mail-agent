@@ -302,9 +302,8 @@ def account_archive(account: str) -> Path:
     With MAIL_AGENT_BASE_DIR set, sync_gmail.py saves directly under it, without
     the 'accounts' level of the default location.
     """
-    path = ARCHIVE_BASE / account
     direct = _MAIL_ROOT / account
-    return direct if not path.exists() and direct.exists() else path
+    return direct if direct.exists() else ARCHIVE_BASE / account
 
 
 def hash_or_none(path: Path) -> Optional[str]:
