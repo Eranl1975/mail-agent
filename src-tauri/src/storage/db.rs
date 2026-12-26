@@ -55,6 +55,16 @@ impl Database {
         Ok(db)
     }
 
+    /// Unencrypted in-memory database with the real schema, for tests.
+    #[cfg(test)]
+    pub fn open_in_memory() -> Self {
+        let db = Database {
+            conn: Mutex::new(Connection::open_in_memory().unwrap()),
+        };
+        db.run_migrations().unwrap();
+        db
+    }
+
     /// Acquire the connection lock (panics on poison — indicates prior panic in DB code).
     pub fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().unwrap()

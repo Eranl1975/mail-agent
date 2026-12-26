@@ -57,6 +57,27 @@ pub async fn mark_read(message_id: String, db: State<'_, Database>) -> Result<()
     db.mark_message_read(&message_id).map_err(|e| e.to_string())
 }
 
+/// Load a message and make sure it belongs to `account_id`.
+///
+/// Provider IDs are only unique inside one account (an IMAP UID exists in every
+/// mailbox), so using one with another account could act on an unrelated message.
+pub(crate) fn message_of_account(
+    db: &Database,
+    account_id: &str,
+    message_id: &str,
+) -> Result<Message, String> {
+    let msg = db
+        .get_message_by_id(message_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("message {message_id} not found"))?;
+    if msg.account_id != account_id {
+        return Err(format!(
+            "message {message_id} does not belong to account {account_id}"
+        ));
+    }
+    Ok(msg)
+}
+
 #[tauri::command]
 pub async fn move_message(
     account_id: String,
@@ -79,10 +100,7 @@ pub async fn move_message(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("account {account_id} not found"))?;
 
-    let msg = db
-        .get_message_by_id(&message_id)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("message {message_id} not found"))?;
+    let msg = message_of_account(&db, &account_id, &message_id)?;
 
     use crate::providers::{
         gmail::client::GmailProvider,
@@ -198,10 +216,7 @@ pub async fn fetch_message_body(
     db: State<'_, Database>,
     app_handle: tauri::AppHandle,
 ) -> Result<MessageBodyResponse, String> {
-    let msg = db
-        .get_message_by_id(&message_id)
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("message {message_id} not found"))?;
+    let msg = message_of_account(&db, &account_id, &message_id)?;
 
     let raw_mime = get_raw_mime(&account_id, &message_id, &msg, &db, &app_handle).await?;
 

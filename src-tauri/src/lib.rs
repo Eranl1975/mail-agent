@@ -172,17 +172,21 @@ pub fn run() {
                     for account_id in &account_ids {
                         let db = scheduler_handle.state::<Database>();
                         let audit = scheduler_handle.state::<AuditLogger>();
-                        let _ = crate::commands::sync::run_sync(
+                        if let Err(e) = crate::commands::sync::run_sync(
                             account_id,
                             &db,
                             &scheduler_handle,
                             &audit,
                         )
-                        .await;
+                        .await
+                        {
+                            tracing::warn!(account_id, "background sync failed: {e}");
+                        }
                     }
 
                     // ── Post-sync cleanup ────────────────────────────────
-                    // Run automatic cleanup for each account if enabled.
+                    // Move promotional mail to quarantine for each account if enabled.
+                    // Nothing is deleted here; deletion needs the user's approval.
                     let cleanup_enabled = scheduler_handle
                         .state::<Database>()
                         .get_setting("auto_cleanup_enabled")

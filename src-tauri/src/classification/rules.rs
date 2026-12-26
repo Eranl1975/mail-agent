@@ -161,11 +161,11 @@ fn match_regex_safe(pattern: &str, subject: &str) -> AppResult<bool> {
         return Err(AppError::Validation("regex pattern too long".into()));
     }
     // Truncate subject to prevent catastrophic backtracking on adversarial inputs
-    let subject = if subject.len() > 1024 {
-        &subject[..1024]
-    } else {
-        subject
-    };
+    let mut end = subject.len().min(1024);
+    while !subject.is_char_boundary(end) {
+        end -= 1; // never cut inside a multi-byte character (e.g. Hebrew)
+    }
+    let subject = &subject[..end];
     let ci_pattern = format!("(?i){pattern}");
     let re =
         Regex::new(&ci_pattern).map_err(|e| AppError::Validation(format!("invalid regex: {e}")))?;
@@ -235,6 +235,17 @@ mod tests {
         let result = match_regex_safe("needle", &subject);
         assert!(result.is_ok());
         assert!(!result.unwrap(), "needle not in subject");
+    }
+
+    #[test]
+    fn long_non_ascii_subjects_are_truncated_without_panic() {
+        // One leading ASCII byte puts byte 1024 in the middle of a character
+        for text in ["ש", "€", "😀"] {
+            for pad in ["", "x", "xx", "xxx"] {
+                let subject = format!("{pad}{}", text.repeat(1200));
+                assert!(match_regex_safe(text, &subject).unwrap());
+            }
+        }
     }
 
     #[test]

@@ -14,12 +14,14 @@ Usage:
   python scripts/mail_cleanup.py scan         [--account EMAIL] [--limit N]
   python scripts/mail_cleanup.py report       [--account EMAIL]
   python scripts/mail_cleanup.py quarantine   [--account EMAIL] [--dry-run | --execute] [--limit N] [--include-review]
-  python scripts/mail_cleanup.py restore      --manifest PATH   [--dry-run | --execute]
-  python scripts/mail_cleanup.py delete       --manifest PATH   [--older-than-days N] [--dry-run | --execute]
+  python scripts/mail_cleanup.py restore      (--account EMAIL | --manifest PATH) [--dry-run | --execute]
+  python scripts/mail_cleanup.py delete       (--account EMAIL | --manifest PATH) [--older-than-days N] [--dry-run | --execute]
   python scripts/mail_cleanup.py stats        [--account EMAIL]
-  python scripts/mail_cleanup.py auto-cleanup [--account EMAIL]  (no confirmation needed)
+  python scripts/mail_cleanup.py auto-cleanup [--account EMAIL] [--dry-run] [--delete-this-run]
 
-All destructive commands default to --dry-run except auto-cleanup.
+restore, quarantine and delete default to --dry-run.
+auto-cleanup scans and quarantines. It deletes nothing unless --delete-this-run is
+given, and then only what that same run quarantined.
 """
 
 import argparse
@@ -30,7 +32,9 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import time
+import uuid
 from datetime import datetime, timezone
 from email.parser import BytesHeaderParser
 from email.header import decode_header
@@ -518,10 +522,10 @@ def iter_eml_files(folder_path: Path):
 
 # ── Scan Command ──────────────────────────────────────────────────────────────
 
-def run_scan(account_dir: Path, limit: Optional[int] = None):
-    cleanup_dir = CLEANUP_BASE / account_dir.name
-    cleanup_dir.mkdir(parents=True, exist_ok=True)
-    results_path = cleanup_dir / "_scan_results.jsonl"
+def run_scan(account_dir: Path, limit: Optional[int] = None,
+             results_path: Optional[Path] = None):
+    results_path = results_path or CLEANUP_BASE / account_dir.name / "_scan_results.jsonl"
+    results_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Load already-scanned files for resume
     scanned = set()
@@ -676,10 +680,48 @@ def run_report(account_dir: Path):
 
 # ── Quarantine Command ────────────────────────────────────────────────────────
 
+def free_path(path: Path) -> Path:
+    """path itself if unused, otherwise the first free 'name_N.ext'.
+
+    The paired .html must be free as well, because it follows the .eml name.
+    """
+    candidate, n = path, 0
+    while candidate.exists() or candidate.with_suffix(".html").exists():
+        n += 1
+        candidate = path.with_name(f"{path.stem}_{n}{path.suffix}")
+    return candidate
+
+
+def active_quarantine(manifest_path: Path) -> list:
+    """Replay the manifest and return the records of files that are in quarantine now.
+
+    A path can be used again after a restore or a delete. Only its latest record
+    counts, so an old record can never expire a newer file.
+    """
+    active = {}
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        for line in f:
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            event = rec.get("event")
+            if event == "quarantine" and rec.get("dst_eml"):
+                active.pop(rec["dst_eml"], None)
+                active[rec["dst_eml"]] = rec
+            elif event == "restore":
+                active.pop(rec.get("restored_from"), None)
+            elif event == "delete":
+                active.pop(rec.get("deleted_path"), None)
+    return list(active.values())
+
+
 def run_quarantine(account_dir: Path, dry_run: bool = True,
-                   limit: Optional[int] = None, include_review: bool = False):
+                   limit: Optional[int] = None, include_review: bool = False,
+                   results_path: Optional[Path] = None) -> Optional[str]:
+    """Returns the run_id of a live run, or None if nothing could be moved."""
     cleanup_dir = CLEANUP_BASE / account_dir.name
-    results_path = cleanup_dir / "_scan_results.jsonl"
+    results_path = results_path or cleanup_dir / "_scan_results.jsonl"
     manifest_path = cleanup_dir / "_manifest.jsonl"
     quarantine_dir = cleanup_dir / "quarantine"
 
@@ -721,7 +763,7 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
         return
 
     # Live quarantine
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_id = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     moved = 0
     errors = 0
 
@@ -737,7 +779,7 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
             sender_folder = rec.get("sender_folder", "unknown")
             dst_dir = quarantine_dir / sender_folder
             dst_dir.mkdir(parents=True, exist_ok=True)
-            dst_eml = dst_dir / src_eml.name
+            dst_eml = free_path(dst_dir / src_eml.name)
 
             # Compute hash before moving
             eml_hash = sha256_file(src_eml)
@@ -794,27 +836,18 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
     print(f"  Empty folders removed: {cleaned}")
     print(f"  Manifest: {manifest_path}")
     print(f"  Quarantine dir: {quarantine_dir}")
+    return run_id
 
 
 # ── Restore Command ──────────────────────────────────────────────────────────
 
 def run_restore(manifest_path: Path, dry_run: bool = True):
     if not manifest_path.exists():
-        print(f"Manifest not found: {manifest_path}")
-        return
-
-    records = []
-    with open(manifest_path, "r", encoding="utf-8") as f:
-        for line in f:
-            try:
-                rec = json.loads(line)
-                if rec.get("event") == "quarantine":
-                    records.append(rec)
-            except json.JSONDecodeError:
-                continue
+        print(f"Manifest not found: {manifest_path}", file=sys.stderr)
+        sys.exit(1)
 
     # Restore in reverse order
-    records.reverse()
+    records = active_quarantine(manifest_path)[::-1]
     print(f"Restore candidates: {len(records)}")
 
     if dry_run:
@@ -844,14 +877,15 @@ def run_restore(manifest_path: Path, dry_run: bool = True):
             hash_mismatches += 1
             continue
 
-        # Restore .eml
+        # Restore .eml, without replacing a message that took its place meanwhile
         src_eml.parent.mkdir(parents=True, exist_ok=True)
+        src_eml = free_path(src_eml)
         shutil.move(str(dst_eml), str(src_eml))
 
         # Restore .html
         if rec.get("dst_html") and rec.get("src_html"):
             dst_html = Path(rec["dst_html"])
-            src_html = Path(rec["src_html"])
+            src_html = src_eml.with_suffix(".html")
             if dst_html.exists():
                 shutil.move(str(dst_html), str(src_html))
 
@@ -879,43 +913,37 @@ def run_restore(manifest_path: Path, dry_run: bool = True):
 # ── Delete Command ────────────────────────────────────────────────────────────
 
 def run_delete(manifest_path: Path, older_than_days: int = 30,
-               dry_run: bool = True):
+               dry_run: bool = True, only_run_id: Optional[str] = None):
+    """Permanently delete quarantined files older than the retention period.
+
+    only_run_id limits the deletion to one quarantine run, and then its age is
+    not checked. Files of other runs are never touched in that case.
+    """
+    if older_than_days < 0:
+        print("--older-than-days cannot be negative", file=sys.stderr)
+        sys.exit(2)
     if not manifest_path.exists():
-        print(f"Manifest not found: {manifest_path}")
-        return
+        print(f"Manifest not found: {manifest_path}", file=sys.stderr)
+        sys.exit(1)
 
     cutoff = datetime.now(timezone.utc).timestamp() - (older_than_days * 86400)
-    records = []
-    with open(manifest_path, "r", encoding="utf-8") as f:
-        for line in f:
-            try:
-                rec = json.loads(line)
-                if rec.get("event") != "quarantine":
-                    continue
-                ts = rec.get("timestamp_utc", "")
-                try:
-                    rec_time = datetime.fromisoformat(ts).timestamp()
-                except (ValueError, TypeError):
-                    continue
-                if rec_time < cutoff:
-                    records.append(rec)
-            except json.JSONDecodeError:
-                continue
+    eligible = []
+    for rec in active_quarantine(manifest_path):
+        if only_run_id is not None:
+            if rec.get("run_id") == only_run_id:
+                eligible.append(rec)
+            continue
+        try:
+            rec_time = datetime.fromisoformat(rec.get("timestamp_utc", "")).timestamp()
+        except (ValueError, TypeError):
+            continue
+        if rec_time < cutoff:
+            eligible.append(rec)
 
-    # Exclude already-restored files
-    restored_set = set()
-    with open(manifest_path, "r", encoding="utf-8") as f:
-        for line in f:
-            try:
-                rec = json.loads(line)
-                if rec.get("event") == "restore":
-                    restored_set.add(rec.get("restored_from", ""))
-            except json.JSONDecodeError:
-                continue
-
-    eligible = [r for r in records if r["dst_eml"] not in restored_set]
-
-    print(f"Delete candidates (quarantined > {older_than_days} days ago): {len(eligible)}")
+    if only_run_id is not None:
+        print(f"Delete candidates (run {only_run_id}): {len(eligible)}")
+    else:
+        print(f"Delete candidates (quarantined > {older_than_days} days ago): {len(eligible)}")
 
     if dry_run:
         print("[DRY RUN] No files will be deleted.")
@@ -933,6 +961,9 @@ def run_delete(manifest_path: Path, older_than_days: int = 30,
     for rec in eligible:
         dst_eml = Path(rec["dst_eml"])
         if dst_eml.exists():
+            if sha256_file(dst_eml) != rec.get("sha256_eml", ""):
+                print(f"  WARN: hash mismatch: {dst_eml.name}, not deleted")
+                continue
             freed_bytes += dst_eml.stat().st_size
             dst_eml.unlink()
             deleted += 1
@@ -971,9 +1002,20 @@ def run_delete(manifest_path: Path, older_than_days: int = 30,
 
 # ── Auto-Cleanup Command ─────────────────────────────────────────────────────
 
-def run_auto_cleanup(account_dir: Path, include_review: bool = True):
-    """Full pipeline: re-scan → quarantine → delete. No confirmations."""
-    print("=== AUTO-CLEANUP: scan → quarantine → delete ===\n")
+def run_auto_cleanup(account_dir: Path, include_review: bool = True,
+                     dry_run: bool = False, delete_this_run: bool = False):
+    """Re-scan and quarantine. Permanent deletion needs explicit approval:
+    either a separate 'delete' command, or delete_this_run for this run only."""
+    if dry_run:
+        print("=== AUTO-CLEANUP [DRY RUN]: nothing will be moved or deleted ===\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            results = Path(tmp) / "scan.jsonl"
+            run_scan(account_dir, results_path=results)
+            run_quarantine(account_dir, dry_run=True, include_review=include_review,
+                           results_path=results)
+        return
+
+    print("=== AUTO-CLEANUP: scan → quarantine ===\n")
 
     # Step 1: Re-scan (clears old results first)
     cleanup_dir = CLEANUP_BASE / account_dir.name
@@ -982,18 +1024,20 @@ def run_auto_cleanup(account_dir: Path, include_review: bool = True):
         results_path.unlink()
         print("Cleared old scan results for fresh re-scan.\n")
 
-    print("── Step 1/3: Scanning ──")
+    print("── Scanning ──")
     run_scan(account_dir)
 
     # Step 2: Quarantine (execute, not dry-run)
-    print("\n── Step 2/3: Quarantining ──")
-    run_quarantine(account_dir, dry_run=False, include_review=include_review)
+    print("\n── Quarantining ──")
+    run_id = run_quarantine(account_dir, dry_run=False, include_review=include_review)
 
-    # Step 3: Delete quarantined files immediately (0-day retention)
     manifest_path = cleanup_dir / "_manifest.jsonl"
-    if manifest_path.exists():
-        print("\n── Step 3/3: Deleting quarantined files ──")
-        run_delete(manifest_path, older_than_days=0, dry_run=False)
+    if delete_this_run and run_id and manifest_path.exists():
+        print("\n── Deleting what this run quarantined ──")
+        run_delete(manifest_path, dry_run=False, only_run_id=run_id)
+    else:
+        print(f"\nNothing was deleted. Quarantined mail is kept for {QUARANTINE_RETENTION_DAYS} "
+              "days and is deleted only by the 'delete' command.")
 
     print("\n=== AUTO-CLEANUP COMPLETE ===")
 
@@ -1084,7 +1128,9 @@ def main():
 
     # restore
     p_rest = sub.add_parser("restore", help="Reverse quarantine from manifest")
-    p_rest.add_argument("--manifest", required=True, type=Path)
+    which = p_rest.add_mutually_exclusive_group(required=True)
+    which.add_argument("--manifest", type=Path)
+    which.add_argument("--account", help="use the manifest of this account")
     group_r = p_rest.add_mutually_exclusive_group()
     group_r.add_argument("--dry-run", dest="dry_run", action="store_true",
                          default=True)
@@ -1093,7 +1139,9 @@ def main():
     # delete
     p_del = sub.add_parser("delete",
                            help="Permanently delete quarantined files")
-    p_del.add_argument("--manifest", required=True, type=Path)
+    which = p_del.add_mutually_exclusive_group(required=True)
+    which.add_argument("--manifest", type=Path)
+    which.add_argument("--account", help="use the manifest of this account")
     p_del.add_argument("--older-than-days", type=int, default=30)
     group_d = p_del.add_mutually_exclusive_group()
     group_d.add_argument("--dry-run", dest="dry_run", action="store_true",
@@ -1106,13 +1154,23 @@ def main():
 
     # auto-cleanup
     p_auto = sub.add_parser("auto-cleanup",
-                            help="Full pipeline: re-scan → quarantine → delete (no confirmation)")
+                            help="Re-scan and quarantine (no confirmation)")
     p_auto.add_argument("--account", default=DEFAULT_ACCOUNT)
     p_auto.add_argument("--skip-review", action="store_true", default=False,
-                        help="Only delete candidate_delete (skip review)")
+                        help="Only quarantine candidate_delete (skip review)")
+    group_a = p_auto.add_mutually_exclusive_group()
+    group_a.add_argument("--dry-run", action="store_true", default=False,
+                         help="Show what would be quarantined; change nothing")
+    group_a.add_argument("--delete-this-run", action="store_true", default=False,
+                         help="Permanently delete what this run quarantines")
 
     args = parser.parse_args()
-    account_dir = ARCHIVE_BASE / args.account if hasattr(args, "account") else None
+    account = getattr(args, "account", None)
+    if account is not None and (Path(account).name != account or account in ("", ".", "..")):
+        parser.error("--account must be a plain folder name")
+    account_dir = ARCHIVE_BASE / account if account else None
+    if args.command in ("restore", "delete") and not args.manifest:
+        args.manifest = CLEANUP_BASE / account / "_manifest.jsonl"
 
     if args.command == "scan":
         if not account_dir.exists():
@@ -1144,7 +1202,8 @@ def main():
         if not account_dir.exists():
             print(f"Account directory not found: {account_dir}")
             sys.exit(1)
-        run_auto_cleanup(account_dir, include_review=not args.skip_review)
+        run_auto_cleanup(account_dir, include_review=not args.skip_review,
+                         dry_run=args.dry_run, delete_this_run=args.delete_this_run)
 
 
 if __name__ == "__main__":

@@ -33,7 +33,8 @@ fn find_script() -> Result<std::path::PathBuf, String> {
 
 /// Run automatic post-sync cleanup for an account.
 /// Called by the background scheduler after each sync cycle.
-/// Runs: auto-cleanup (scan → quarantine → delete, no confirmation).
+/// Runs: auto-cleanup (scan → quarantine). Never deletes: permanent deletion
+/// always needs explicit user approval through `run_cleanup`.
 pub fn run_post_sync_cleanup(account: &str) -> Result<String, String> {
     let python = find_python()?;
     let script = find_script()?;
@@ -59,51 +60,56 @@ pub fn run_post_sync_cleanup(account: &str) -> Result<String, String> {
     Ok(stdout)
 }
 
-/// Invoke the Python cleanup script from the Tauri UI.
-///
-/// The `mode` argument is validated against a fixed allowlist.
-/// No user-provided strings are passed directly to the shell.
-#[tauri::command]
-pub async fn run_cleanup(
-    mode: String,
+const VALID_MODES: [&str; 7] = [
+    "scan",
+    "report",
+    "quarantine",
+    "restore",
+    "delete",
+    "stats",
+    "auto-cleanup",
+];
+
+/// Validate the request and build the script arguments (without the script path).
+fn build_args(
+    mode: &str,
     dry_run: bool,
-    account: Option<String>,
+    account: Option<&str>,
     limit: Option<u32>,
-) -> Result<String, String> {
-    // Validate mode to prevent injection
-    let valid_modes = [
-        "scan",
-        "report",
-        "quarantine",
-        "restore",
-        "delete",
-        "stats",
-        "auto-cleanup",
-    ];
-    if !valid_modes.contains(&mode.as_str()) {
+    user_approved: bool,
+) -> Result<Vec<String>, String> {
+    use crate::policy::engine::{Action, AuthContext, PolicyEngine};
+
+    if !VALID_MODES.contains(&mode) {
         return Err(format!("invalid mode: {mode}"));
     }
 
-    // Validate account if provided (basic check: must contain @ and no shell chars)
-    if let Some(ref acct) = account {
-        if !acct.contains('@')
-            || acct.contains(';')
-            || acct.contains('|')
-            || acct.contains('&')
-            || acct.contains('`')
-        {
+    // Basic check: must contain @, no shell characters, no path parts
+    if let Some(acct) = account {
+        if !acct.contains('@') || acct.contains([';', '|', '&', '`', '/', '\\', ':']) {
             return Err("invalid account identifier".to_string());
         }
     }
 
-    let script_path = find_script()?;
+    if mode == "delete" && !dry_run {
+        PolicyEngine::authorize(&AuthContext {
+            action: Action::DeleteMessageHard,
+            triggered_by_ai: false,
+            user_approved,
+        })
+        .map_err(|e| e.to_string())?;
+    }
 
-    // Build command arguments
-    let mut args: Vec<String> = vec![script_path.to_string_lossy().to_string(), mode.clone()];
+    let mut args = vec![mode.to_owned()];
 
-    if let Some(ref acct) = account {
-        args.push("--account".to_string());
-        args.push(acct.clone());
+    match account {
+        // `=` keeps a value that starts with '-' from being read as an option
+        Some(acct) => args.push(format!("--account={acct}")),
+        // These act on the manifest of one account, so there is no safe default
+        None if mode == "restore" || mode == "delete" => {
+            return Err(format!("{mode} requires an account"));
+        }
+        None => {}
     }
 
     if let Some(lim) = limit {
@@ -113,13 +119,38 @@ pub async fn run_cleanup(
         }
     }
 
-    if mode == "quarantine" || mode == "restore" || mode == "delete" {
-        if dry_run {
-            args.push("--dry-run".to_string());
-        } else {
-            args.push("--execute".to_string());
+    match mode {
+        "quarantine" | "restore" | "delete" => {
+            args.push(if dry_run { "--dry-run" } else { "--execute" }.to_string());
         }
+        "auto-cleanup" if dry_run => args.push("--dry-run".to_string()),
+        _ => {}
     }
+
+    Ok(args)
+}
+
+/// Invoke the Python cleanup script from the Tauri UI.
+///
+/// The `mode` argument is validated against a fixed allowlist.
+/// No user-provided strings are passed directly to the shell.
+/// `delete` without `dry_run` requires `user_approved = true`.
+#[tauri::command]
+pub async fn run_cleanup(
+    mode: String,
+    dry_run: bool,
+    account: Option<String>,
+    limit: Option<u32>,
+    user_approved: Option<bool>,
+) -> Result<String, String> {
+    let mut args = vec![find_script()?.to_string_lossy().to_string()];
+    args.extend(build_args(
+        &mode,
+        dry_run,
+        account.as_deref(),
+        limit,
+        user_approved.unwrap_or(false),
+    )?);
 
     let python = find_python()?;
 
@@ -144,4 +175,50 @@ pub async fn run_cleanup(
     } else {
         format!("{stdout}\n--- stderr ---\n{stderr}")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_args;
+
+    const ACCT: Option<&str> = Some("a@example.com");
+
+    #[test]
+    fn dry_run_reaches_every_mode_that_moves_or_deletes() {
+        for mode in ["quarantine", "restore", "delete", "auto-cleanup"] {
+            let args = build_args(mode, true, ACCT, None, false).unwrap();
+            assert!(args.contains(&"--dry-run".to_owned()), "{mode}: {args:?}");
+            assert!(!args.contains(&"--execute".to_owned()), "{mode}: {args:?}");
+        }
+    }
+
+    #[test]
+    fn restore_and_delete_name_the_account() {
+        assert_eq!(
+            build_args("restore", false, ACCT, Some(5), false).unwrap(),
+            ["restore", "--account=a@example.com", "--execute"]
+        );
+        assert!(build_args("restore", true, None, None, false).is_err());
+        assert!(build_args("delete", true, None, None, true).is_err());
+    }
+
+    #[test]
+    fn permanent_delete_needs_approval() {
+        assert!(build_args("delete", false, ACCT, None, false).is_err());
+        assert!(build_args("delete", false, ACCT, None, true).is_ok());
+        assert!(build_args("delete", true, ACCT, None, false).is_ok());
+    }
+
+    #[test]
+    fn auto_cleanup_never_asks_for_deletion() {
+        let args = build_args("auto-cleanup", false, ACCT, None, true).unwrap();
+        assert_eq!(args, ["auto-cleanup", "--account=a@example.com"]);
+    }
+
+    #[test]
+    fn account_cannot_be_a_path_or_shell_text() {
+        for bad in ["../x@y", "a@b;c", "C:\\a@b", "plain"] {
+            assert!(build_args("scan", true, Some(bad), None, false).is_err());
+        }
+    }
 }

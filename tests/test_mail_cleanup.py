@@ -1,0 +1,114 @@
+"""Regression tests for scripts/mail_cleanup.py. Synthetic mail in temporary folders only."""
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).parent.parent / "scripts" / "mail_cleanup.py"
+ACCT = "test@example.com"
+
+
+class Box:
+    def __init__(self, root):
+        self.root = root
+        self.archive = root / "accounts" / ACCT / "Shop (news@shop.example)"
+        self.cleanup = root / "_cleanup" / "accounts" / ACCT
+        self.manifest = self.cleanup / "_manifest.jsonl"
+
+    def mail(self, name, body="x", promo=True):
+        self.archive.mkdir(parents=True, exist_ok=True)
+        extra = "List-Unsubscribe: <u>\nList-ID: <l>\nPrecedence: bulk\n" if promo else ""
+        p = self.archive / f"{name}.eml"
+        p.write_text(f"From: n@shop.example\nSubject: hello\n{extra}\nunsubscribe {body}\n", "utf-8")
+        return p
+
+    def run(self, *args, ok=True):
+        r = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8",
+                           env={**os.environ, "MAIL_AGENT_BASE_DIR": str(self.root)})
+        assert (r.returncode == 0) == ok, r.stdout + r.stderr
+        return r.stdout
+
+    def quarantined(self):
+        return sorted(p.name for p in self.cleanup.rglob("*.eml"))
+
+    def tree(self):
+        return {str(p): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+    def age(self, days):
+        old = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        lines = [json.loads(x) for x in self.manifest.read_text("utf-8").splitlines()]
+        self.manifest.write_text("".join(json.dumps({**x, "timestamp_utc": old}) + "\n" for x in lines), "utf-8")
+
+
+@pytest.fixture
+def box(tmp_path):
+    return Box(tmp_path)
+
+
+def quarantine(box):
+    box.run("scan", "--account", ACCT)
+    box.run("quarantine", "--account", ACCT, "--execute")
+
+
+def test_auto_cleanup_quarantines_but_deletes_nothing(box):
+    box.mail("a"), box.mail("keep", promo=False)
+    box.run("auto-cleanup", "--account", ACCT)
+    assert box.quarantined() == ["a.eml"]
+    assert (box.archive / "keep.eml").exists()
+
+
+def test_delete_this_run_spares_earlier_quarantine(box):
+    box.mail("earlier"), quarantine(box)
+    box.mail("now")
+    box.run("auto-cleanup", "--account", ACCT, "--delete-this-run")
+    assert box.quarantined() == ["earlier.eml"]
+
+
+def test_dry_run_changes_no_file(box):
+    box.mail("earlier"), quarantine(box), box.age(90)
+    box.mail("a")
+    before = box.tree()
+    out = box.run("auto-cleanup", "--account", ACCT, "--dry-run")
+    assert "Quarantine candidates: 1" in out
+    box.run("delete", "--account", ACCT, "--dry-run")
+    box.run("restore", "--account", ACCT)
+    box.run("quarantine", "--account", ACCT)
+    assert box.tree() == before
+
+
+def test_delete_respects_retention(box):
+    box.mail("old"), quarantine(box), box.age(31)
+    box.mail("recent"), quarantine(box)
+    box.run("delete", "--account", ACCT, "--execute")
+    assert box.quarantined() == ["recent.eml"]
+
+
+def test_old_record_cannot_expire_a_new_file_at_the_same_path(box):
+    box.mail("a"), quarantine(box), box.age(90)
+    box.run("delete", "--account", ACCT, "--execute"), box.age(80)
+    box.mail("a", "new message"), quarantine(box)
+    box.run("delete", "--account", ACCT, "--execute")
+    assert box.quarantined() == ["a.eml"]
+
+
+def test_same_name_does_not_overwrite_in_quarantine_or_restore(box):
+    for body in ("one", "two"):
+        box.mail("a", body), quarantine(box)
+    assert len(box.quarantined()) == 2
+    box.mail("a", "three", promo=False)
+    box.run("restore", "--account", ACCT, "--execute")
+    texts = "".join(p.read_text("utf-8") for p in box.archive.glob("*.eml"))
+    assert all(w in texts for w in ("one", "two", "three")) and box.quarantined() == []
+
+
+def test_restore_and_delete_accept_account_or_manifest(box):
+    box.mail("a"), quarantine(box)
+    box.run("restore", "--manifest", str(box.manifest), "--execute")
+    assert (box.archive / "a.eml").exists()
+    box.run("restore", ok=False)
+    box.run("restore", "--account", "missing@example.com", "--execute", ok=False)
+    box.run("scan", "--account", "../x@y", ok=False)

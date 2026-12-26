@@ -36,8 +36,10 @@ impl GmailProvider {
         params: &[(&str, &str)],
     ) -> AppResult<serde_json::Value> {
         let url = format!("{API_BASE}{path}");
-        self.authed_request(account_id, || self.http.get(&url).query(params))
-            .await
+        let (status, body) = self
+            .authed_request(account_id, || self.http.get(&url).query(params))
+            .await?;
+        check_status(status, body)
     }
 
     /// Make an authenticated POST request.
@@ -48,38 +50,192 @@ impl GmailProvider {
         body: &B,
     ) -> AppResult<serde_json::Value> {
         let url = format!("{API_BASE}{path}");
-        self.authed_request(account_id, || self.http.post(&url).json(body))
-            .await
+        let (status, body) = self
+            .authed_request(account_id, || self.http.post(&url).json(body))
+            .await?;
+        check_status(status, body)
     }
 
-    async fn authed_request<F>(&self, account_id: &str, make_req: F) -> AppResult<serde_json::Value>
+    async fn authed_request<F>(
+        &self,
+        account_id: &str,
+        make_req: F,
+    ) -> AppResult<(u16, serde_json::Value)>
     where
         F: Fn() -> reqwest::RequestBuilder,
     {
         let token = auth::get_access_token(account_id)?;
-        let resp = make_req().bearer_auth(token.as_str()).send().await?;
+        let mut resp = make_req().bearer_auth(token.as_str()).send().await?;
 
         if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
             warn!(account_id, "Gmail 401 — refreshing token");
             auth::refresh_token(account_id, &self.client_id).await?;
             let new_token = auth::get_access_token(account_id)?;
-            let retry = make_req().bearer_auth(new_token.as_str()).send().await?;
-            return retry
-                .json::<serde_json::Value>()
-                .await
-                .map_err(|e| AppError::Provider {
-                    provider: "gmail".into(),
-                    message: e.to_string(),
-                });
+            resp = make_req().bearer_auth(new_token.as_str()).send().await?;
         }
 
-        resp.json::<serde_json::Value>()
-            .await
-            .map_err(|e| AppError::Provider {
-                provider: "gmail".into(),
-                message: e.to_string(),
-            })
+        let status = resp.status().as_u16();
+        let text = resp.text().await?;
+        // Error pages are not always JSON; the status decides what they mean
+        let body = serde_json::from_str(&text).or_else(|e| {
+            if status >= 400 {
+                Ok(serde_json::Value::Null)
+            } else {
+                Err(gmail_error(e.to_string()))
+            }
+        })?;
+        Ok((status, body))
     }
+}
+
+fn gmail_error(message: String) -> AppError {
+    AppError::Provider {
+        provider: "gmail".into(),
+        message,
+    }
+}
+
+/// An error answer must never be read as an empty result.
+fn check_status(status: u16, body: serde_json::Value) -> AppResult<serde_json::Value> {
+    if status < 400 {
+        return Ok(body);
+    }
+    let detail = body["error"]["message"]
+        .as_str()
+        .unwrap_or("request failed");
+    Err(gmail_error(format!("HTTP {status}: {detail}")))
+}
+
+fn parse<T: serde::de::DeserializeOwned>(what: &str, data: serde_json::Value) -> AppResult<T> {
+    serde_json::from_value(data).map_err(|e| gmail_error(format!("parse {what}: {e}")))
+}
+
+// ── Sync logic (independent of HTTP, so it can be tested) ─────────────────────
+
+#[async_trait]
+trait GmailApi: Sync {
+    async fn fetch(&self, path: &str, params: &[(&str, &str)]) -> AppResult<serde_json::Value>;
+}
+
+struct AccountApi<'a> {
+    provider: &'a GmailProvider,
+    account_id: &'a str,
+}
+
+#[async_trait]
+impl GmailApi for AccountApi<'_> {
+    async fn fetch(&self, path: &str, params: &[(&str, &str)]) -> AppResult<serde_json::Value> {
+        self.provider.get(self.account_id, path, params).await
+    }
+}
+
+/// Fetch every page of a list endpoint.
+async fn fetch_pages<T: serde::de::DeserializeOwned>(
+    api: &dyn GmailApi,
+    path: &str,
+    params: &[(&str, &str)],
+) -> AppResult<Vec<T>> {
+    let mut pages = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut token: Option<String> = None;
+    loop {
+        let mut query = params.to_vec();
+        if let Some(t) = &token {
+            query.push(("pageToken", t));
+        }
+        let data = api.fetch(path, &query).await?;
+        token = data["nextPageToken"].as_str().map(str::to_owned);
+        pages.push(parse(path, data)?);
+        match &token {
+            None => return Ok(pages),
+            Some(t) if !seen.insert(t.clone()) => {
+                return Err(gmail_error(format!("{path} repeats the same page")));
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+/// Envelope with the ID only; details are fetched lazily (fetch_raw_message).
+fn id_envelope(id: String) -> MessageEnvelope {
+    MessageEnvelope {
+        provider_msg_id: id,
+        conversation_id: None,
+        folder: "INBOX".into(),
+        from_addr: String::new(),
+        to_addrs: vec![],
+        cc_addrs: vec![],
+        subject: String::new(),
+        date_sent: None,
+        date_received: String::new(),
+        has_attachments: false,
+        size_bytes: None,
+    }
+}
+
+async fn full_sync(api: &dyn GmailApi) -> AppResult<SyncDelta> {
+    // Read the history ID before listing: mail that arrives while the pages are
+    // being read is then reported again by the next incremental sync.
+    let profile: ProfileResponse = parse("profile", api.fetch("/profile", &[]).await?)?;
+    let pages: Vec<MessageListResponse> = fetch_pages(
+        api,
+        "/messages",
+        &[("labelIds", "INBOX"), ("maxResults", "500")],
+    )
+    .await?;
+
+    Ok(SyncDelta {
+        added: pages
+            .into_iter()
+            .flat_map(|p| p.messages.unwrap_or_default())
+            .map(|m| id_envelope(m.id))
+            .collect(),
+        removed: vec![],
+        next_cursor: Some(profile.history_id),
+    })
+}
+
+async fn incremental_sync(api: &dyn GmailApi, history_id: &str) -> AppResult<SyncDelta> {
+    let pages: Vec<HistoryResponse> = match fetch_pages(
+        api,
+        "/history",
+        &[
+            ("startHistoryId", history_id),
+            ("historyTypes", "messageAdded"),
+            ("historyTypes", "messageDeleted"),
+            ("labelId", "INBOX"),
+            ("maxResults", "500"),
+        ],
+    )
+    .await
+    {
+        // Gmail keeps history for a limited time; an expired ID needs a full sync
+        Err(AppError::Provider { message, .. }) if message.starts_with("HTTP 404") => {
+            warn!("Gmail history expired — running a full sync");
+            return full_sync(api).await;
+        }
+        other => other?,
+    };
+
+    let mut delta = SyncDelta {
+        added: vec![],
+        removed: vec![],
+        next_cursor: Some(history_id.to_owned()),
+    };
+    for page in pages {
+        if page.history_id.is_some() {
+            delta.next_cursor = page.history_id;
+        }
+        for record in page.history.unwrap_or_default() {
+            for a in record.messages_added.unwrap_or_default() {
+                delta.added.push(id_envelope(a.message.id));
+            }
+            for d in record.messages_deleted.unwrap_or_default() {
+                delta.removed.push(d.message.id);
+            }
+        }
+    }
+    Ok(delta)
 }
 
 // ── API response types ────────────────────────────────────────────────────────
@@ -87,11 +243,12 @@ impl GmailProvider {
 #[derive(Debug, Deserialize)]
 struct MessageListResponse {
     messages: Option<Vec<MessageRef>>,
-    #[serde(rename = "nextPageToken")]
-    #[allow(dead_code)]
-    next_page_token: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProfileResponse {
     #[serde(rename = "historyId")]
-    history_id: Option<String>,
+    history_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,104 +297,13 @@ impl MailProvider for GmailProvider {
     }
 
     async fn sync_delta(&self, account_id: &str, cursor: Option<&str>) -> AppResult<SyncDelta> {
+        let api = AccountApi {
+            provider: self,
+            account_id,
+        };
         match cursor {
-            None => {
-                // Full sync: list all INBOX messages
-                let data = self
-                    .get(
-                        account_id,
-                        "/messages",
-                        &[("labelIds", "INBOX"), ("maxResults", "100")],
-                    )
-                    .await?;
-
-                let resp: MessageListResponse =
-                    serde_json::from_value(data).map_err(|e| AppError::Provider {
-                        provider: "gmail".into(),
-                        message: format!("parse messages: {e}"),
-                    })?;
-
-                let history_id = resp.history_id.clone();
-
-                // For full sync we return message refs; actual envelope fetching
-                // happens lazily in Milestone C (fetch_raw_message per message)
-                let added = resp
-                    .messages
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|m| MessageEnvelope {
-                        provider_msg_id: m.id,
-                        conversation_id: None,
-                        folder: "INBOX".into(),
-                        from_addr: String::new(),
-                        to_addrs: vec![],
-                        cc_addrs: vec![],
-                        subject: String::new(),
-                        date_sent: None,
-                        date_received: String::new(),
-                        has_attachments: false,
-                        size_bytes: None,
-                    })
-                    .collect();
-
-                Ok(SyncDelta {
-                    added,
-                    removed: vec![],
-                    next_cursor: history_id,
-                })
-            }
-            Some(history_id) => {
-                // Incremental sync via history API
-                let data = self
-                    .get(
-                        account_id,
-                        "/history",
-                        &[
-                            ("startHistoryId", history_id),
-                            ("historyTypes", "messageAdded"),
-                            ("historyTypes", "messageDeleted"),
-                            ("labelId", "INBOX"),
-                        ],
-                    )
-                    .await?;
-
-                let resp: HistoryResponse =
-                    serde_json::from_value(data).map_err(|e| AppError::Provider {
-                        provider: "gmail".into(),
-                        message: format!("parse history: {e}"),
-                    })?;
-
-                let new_history_id = resp.history_id.clone();
-                let mut added = Vec::new();
-                let mut removed = Vec::new();
-
-                for record in resp.history.unwrap_or_default() {
-                    for a in record.messages_added.unwrap_or_default() {
-                        added.push(MessageEnvelope {
-                            provider_msg_id: a.message.id,
-                            conversation_id: None,
-                            folder: "INBOX".into(),
-                            from_addr: String::new(),
-                            to_addrs: vec![],
-                            cc_addrs: vec![],
-                            subject: String::new(),
-                            date_sent: None,
-                            date_received: String::new(),
-                            has_attachments: false,
-                            size_bytes: None,
-                        });
-                    }
-                    for d in record.messages_deleted.unwrap_or_default() {
-                        removed.push(d.message.id);
-                    }
-                }
-
-                Ok(SyncDelta {
-                    added,
-                    removed,
-                    next_cursor: new_history_id.or_else(|| Some(history_id.to_owned())),
-                })
-            }
+            None => full_sync(&api).await,
+            Some(history_id) => incremental_sync(&api, history_id).await,
         }
     }
 
@@ -398,4 +464,96 @@ fn build_mime_message(req: &SendRequest) -> String {
         subject = req.subject,
         body = req.body_text,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    /// Fake mailbox: `total` messages in pages of 100, two pages of history.
+    struct FakeApi {
+        total: usize,
+        history_status: u16,
+        fail_page: Option<&'static str>,
+    }
+
+    fn api(total: usize) -> FakeApi {
+        FakeApi {
+            total,
+            history_status: 200,
+            fail_page: None,
+        }
+    }
+
+    #[async_trait]
+    impl GmailApi for FakeApi {
+        async fn fetch(&self, path: &str, params: &[(&str, &str)]) -> AppResult<Value> {
+            let page = params.iter().find(|p| p.0 == "pageToken").map(|p| p.1);
+            if page.is_some() && page == self.fail_page {
+                return check_status(500, json!({"error": {"message": "backend"}}));
+            }
+            match path {
+                "/profile" => Ok(json!({"historyId": "900"})),
+                "/messages" => {
+                    let from: usize = page.map_or(0, |p| p.parse().unwrap());
+                    let to = (from + 100).min(self.total);
+                    let messages: Vec<Value> =
+                        (from..to).map(|i| json!({"id": format!("m{i}")})).collect();
+                    let mut body = json!({ "messages": messages });
+                    if to < self.total {
+                        body["nextPageToken"] = json!(to.to_string());
+                    }
+                    Ok(body)
+                }
+                "/history" if self.history_status != 200 => {
+                    check_status(self.history_status, Value::Null)
+                }
+                "/history" if page.is_none() => Ok(json!({
+                    "historyId": "950", "nextPageToken": "p2",
+                    "history": [{"messagesAdded": [{"message": {"id": "new1"}}]}]
+                })),
+                "/history" => Ok(json!({
+                    "historyId": "950",
+                    "history": [{"messagesAdded": [{"message": {"id": "new2"}}]},
+                                {"messagesDeleted": [{"message": {"id": "old"}}]}]
+                })),
+                other => panic!("unexpected {other}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn full_sync_reads_every_page_and_returns_a_cursor() {
+        let delta = full_sync(&api(250)).await.unwrap();
+        assert_eq!(delta.added.len(), 250);
+        assert_eq!(delta.next_cursor.as_deref(), Some("900"));
+        assert!(full_sync(&api(0)).await.unwrap().added.is_empty());
+    }
+
+    #[tokio::test]
+    async fn incremental_sync_reads_every_page() {
+        let delta = incremental_sync(&api(0), "900").await.unwrap();
+        let ids: Vec<_> = delta.added.iter().map(|m| &m.provider_msg_id).collect();
+        assert_eq!(ids, ["new1", "new2"]);
+        assert_eq!(delta.removed, ["old"]);
+        assert_eq!(delta.next_cursor.as_deref(), Some("950"));
+    }
+
+    #[tokio::test]
+    async fn expired_history_falls_back_to_a_full_sync() {
+        let mut fake = api(120);
+        fake.history_status = 404;
+        assert_eq!(incremental_sync(&fake, "1").await.unwrap().added.len(), 120);
+        fake.history_status = 403;
+        assert!(incremental_sync(&fake, "1").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_error_on_a_later_page_fails_the_sync() {
+        let mut fake = api(250);
+        fake.fail_page = Some("100");
+        let err = full_sync(&fake).await.unwrap_err().to_string();
+        assert!(err.contains("HTTP 500: backend"), "{err}");
+    }
 }

@@ -64,10 +64,11 @@ pub async fn run_sync(
         other => return Err(format!("unknown provider: {other}")),
     };
 
-    // Upsert added messages into local DB; collect IDs for classification
-    let mut inserted: Vec<(String, &crate::providers::traits::MessageEnvelope)> = Vec::new();
-    for envelope in &delta.added {
-        let msg = NewMessage {
+    // Store messages, removals and cursor together, or nothing at all
+    let new_messages: Vec<NewMessage> = delta
+        .added
+        .iter()
+        .map(|envelope| NewMessage {
             account_id: account_id.to_owned(),
             provider: account.provider.clone(),
             provider_msg_id: envelope.provider_msg_id.clone(),
@@ -79,12 +80,18 @@ pub async fn run_sync(
             subject: envelope.subject.clone(),
             date_sent: envelope.date_sent.clone(),
             date_received: envelope.date_received.clone(),
-        };
-        // Ignore per-message errors so one bad message doesn't abort the sync
-        if let Ok(msg_id) = db.upsert_message(&msg) {
-            inserted.push((msg_id, envelope));
-        }
-    }
+        })
+        .collect();
+    let ids = db
+        .apply_sync(
+            account_id,
+            &new_messages,
+            &delta.removed,
+            delta.next_cursor.as_deref(),
+        )
+        .map_err(|e| format!("sync not stored, will retry from the same point: {e}"))?;
+    let inserted: Vec<(String, &crate::providers::traits::MessageEnvelope)> =
+        ids.into_iter().zip(&delta.added).collect();
 
     // Classify newly inserted messages using the rules engine
     if !inserted.is_empty() {
@@ -125,11 +132,6 @@ pub async fn run_sync(
         }
     }
 
-    // Soft-delete messages that disappeared on the server
-    for provider_msg_id in &delta.removed {
-        let _ = db.soft_delete_message(account_id, provider_msg_id);
-    }
-
     // Emit Tauri event so the UI can auto-refresh without polling
     {
         use tauri::Emitter;
@@ -154,13 +156,6 @@ pub async fn run_sync(
             .title("Mail Agent")
             .body(&body)
             .show();
-    }
-
-    // Persist updated cursor
-    if let Some(next_cursor) = &delta.next_cursor {
-        let sync_state = serde_json::json!({ "cursor": next_cursor });
-        db.update_sync_state(account_id, &sync_state)
-            .map_err(|e| e.to_string())?;
     }
 
     {

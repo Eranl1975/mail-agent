@@ -70,32 +70,40 @@ pub struct MessageQuery {
 }
 
 impl Database {
-    pub fn upsert_message(&self, msg: &NewMessage) -> AppResult<String> {
-        let id = Uuid::new_v4().to_string();
-        let to_json = serde_json::to_string(&msg.to_addrs).unwrap_or_default();
-        let cc_json = serde_json::to_string(&msg.cc_addrs).unwrap_or_default();
-
-        let conn = self.lock();
-        conn.execute(
-            "INSERT INTO messages(id, account_id, provider, provider_msg_id, conversation_id, folder, from_addr, to_addrs, cc_addrs, subject, date_sent, date_received)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-             ON CONFLICT(account_id, provider_msg_id) DO UPDATE SET
-               folder = excluded.folder,
-               is_read = is_read -- preserve read state on re-sync
-            ",
-            params![
-                id, msg.account_id, msg.provider, msg.provider_msg_id,
-                msg.conversation_id, msg.folder, msg.from_addr,
-                to_json, cc_json, msg.subject, msg.date_sent, msg.date_received
-            ],
-        )?;
-        // Return the actual ID (may differ if conflict)
-        let actual_id: String = conn.query_row(
-            "SELECT id FROM messages WHERE account_id = ?1 AND provider_msg_id = ?2",
-            params![msg.account_id, msg.provider_msg_id],
-            |r| r.get(0),
-        )?;
-        Ok(actual_id)
+    /// Store one sync result: new messages, removals and the next cursor.
+    ///
+    /// All of it is one transaction. If anything fails nothing is stored and the
+    /// cursor stays where it was, so the next sync fetches the same changes again.
+    /// Returns the local IDs of `added`, in order.
+    pub fn apply_sync(
+        &self,
+        account_id: &str,
+        added: &[NewMessage],
+        removed: &[String],
+        next_cursor: Option<&str>,
+    ) -> AppResult<Vec<String>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let ids = added
+            .iter()
+            .map(|msg| upsert_message(&tx, msg))
+            .collect::<AppResult<Vec<_>>>()?;
+        for provider_msg_id in removed {
+            tx.execute(
+                "UPDATE messages SET retention_state = 'deleted'
+                 WHERE account_id = ?1 AND provider_msg_id = ?2",
+                params![account_id, provider_msg_id],
+            )?;
+        }
+        if let Some(cursor) = next_cursor {
+            let state = serde_json::json!({ "cursor": cursor }).to_string();
+            tx.execute(
+                "UPDATE accounts SET sync_state = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?2",
+                params![state, account_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(ids)
     }
 
     pub fn set_message_eml(&self, id: &str, eml_path: &str, content_hash: &str) -> AppResult<()> {
@@ -184,16 +192,6 @@ impl Database {
         } else {
             Ok(None)
         }
-    }
-
-    pub fn soft_delete_message(&self, account_id: &str, provider_msg_id: &str) -> AppResult<()> {
-        let conn = self.lock();
-        conn.execute(
-            "UPDATE messages SET retention_state = 'deleted'
-             WHERE account_id = ?1 AND provider_msg_id = ?2",
-            params![account_id, provider_msg_id],
-        )?;
-        Ok(())
     }
 
     /// Soft-delete a message by local UUID (moves to Trash; reversible).
@@ -287,6 +285,33 @@ impl Database {
     }
 }
 
+fn upsert_message(conn: &rusqlite::Connection, msg: &NewMessage) -> AppResult<String> {
+    let id = Uuid::new_v4().to_string();
+    let to_json = serde_json::to_string(&msg.to_addrs).unwrap_or_default();
+    let cc_json = serde_json::to_string(&msg.cc_addrs).unwrap_or_default();
+
+    conn.execute(
+        "INSERT INTO messages(id, account_id, provider, provider_msg_id, conversation_id, folder, from_addr, to_addrs, cc_addrs, subject, date_sent, date_received)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(account_id, provider_msg_id) DO UPDATE SET
+           folder = excluded.folder,
+           is_read = is_read -- preserve read state on re-sync
+        ",
+        params![
+            id, msg.account_id, msg.provider, msg.provider_msg_id,
+            msg.conversation_id, msg.folder, msg.from_addr,
+            to_json, cc_json, msg.subject, msg.date_sent, msg.date_received
+        ],
+    )?;
+    // Return the actual ID (may differ if conflict)
+    let actual_id: String = conn.query_row(
+        "SELECT id FROM messages WHERE account_id = ?1 AND provider_msg_id = ?2",
+        params![msg.account_id, msg.provider_msg_id],
+        |r| r.get(0),
+    )?;
+    Ok(actual_id)
+}
+
 fn row_to_message(row: &rusqlite::Row) -> rusqlite::Result<Message> {
     let to_addrs_str: String = row.get(7)?;
     let cc_addrs_str: String = row.get(8)?;
@@ -312,4 +337,118 @@ fn row_to_message(row: &rusqlite::Row) -> rusqlite::Result<Message> {
         is_read: row.get::<_, i64>(18)? != 0,
         has_attachments: row.get::<_, i64>(19)? != 0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::accounts::NewAccount;
+
+    fn account(db: &Database, alias: &str) -> String {
+        db.insert_account(&NewAccount {
+            provider: "imap".into(),
+            alias: alias.into(),
+            credential_ref: "test".into(),
+        })
+        .unwrap()
+        .id
+    }
+
+    fn message(account_id: &str, uid: &str) -> NewMessage {
+        NewMessage {
+            account_id: account_id.into(),
+            provider: "imap".into(),
+            provider_msg_id: uid.into(),
+            conversation_id: None,
+            folder: "inbox".into(),
+            from_addr: String::new(),
+            to_addrs: vec![],
+            cc_addrs: vec![],
+            subject: format!("subject {uid}"),
+            date_sent: None,
+            date_received: String::new(),
+        }
+    }
+
+    fn cursor(db: &Database, id: &str) -> Option<String> {
+        let state = db.get_account(id).unwrap().unwrap().sync_state;
+        state["cursor"].as_str().map(str::to_owned)
+    }
+
+    fn count(db: &Database) -> i64 {
+        db.lock()
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE retention_state != 'deleted'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn sync_result_and_cursor_are_stored_together() {
+        let db = Database::open_in_memory();
+        let acc = account(&db, "a");
+        let ids = db
+            .apply_sync(
+                &acc,
+                &[message(&acc, "1"), message(&acc, "2")],
+                &[],
+                Some("2"),
+            )
+            .unwrap();
+        assert_eq!(ids.len(), 2);
+        assert_eq!(cursor(&db, &acc).as_deref(), Some("2"));
+        db.apply_sync(&acc, &[], &["1".into()], Some("3")).unwrap();
+        assert_eq!((count(&db), cursor(&db, &acc).as_deref()), (1, Some("3")));
+    }
+
+    #[test]
+    fn a_failed_message_keeps_the_old_cursor_and_can_be_retried() {
+        let db = Database::open_in_memory();
+        let acc = account(&db, "a");
+        db.apply_sync(&acc, &[], &[], Some("10")).unwrap();
+        db.lock()
+            .execute_batch(
+                "CREATE TRIGGER fail BEFORE INSERT ON messages WHEN NEW.provider_msg_id = '12'
+                 BEGIN SELECT RAISE(ABORT, 'simulated'); END;",
+            )
+            .unwrap();
+        let batch = [message(&acc, "11"), message(&acc, "12")];
+        assert!(db.apply_sync(&acc, &batch, &[], Some("12")).is_err());
+        assert_eq!((count(&db), cursor(&db, &acc).as_deref()), (0, Some("10")));
+
+        db.lock().execute_batch("DROP TRIGGER fail").unwrap();
+        db.apply_sync(&acc, &batch, &[], Some("12")).unwrap();
+        assert_eq!((count(&db), cursor(&db, &acc).as_deref()), (2, Some("12")));
+    }
+
+    #[test]
+    fn a_failed_removal_keeps_the_old_cursor() {
+        let db = Database::open_in_memory();
+        let acc = account(&db, "a");
+        db.apply_sync(&acc, &[message(&acc, "1")], &[], Some("1"))
+            .unwrap();
+        db.lock()
+            .execute_batch(
+                "CREATE TRIGGER fail BEFORE UPDATE OF retention_state ON messages
+                 BEGIN SELECT RAISE(ABORT, 'simulated'); END;",
+            )
+            .unwrap();
+        assert!(db.apply_sync(&acc, &[], &["1".into()], Some("2")).is_err());
+        assert_eq!(cursor(&db, &acc).as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn a_message_of_another_account_is_refused() {
+        use crate::commands::messages::message_of_account;
+        let db = Database::open_in_memory();
+        let (a, b) = (account(&db, "a"), account(&db, "b"));
+        // The same IMAP UID exists in both mailboxes
+        let ida = db.apply_sync(&a, &[message(&a, "7")], &[], None).unwrap();
+        let idb = db.apply_sync(&b, &[message(&b, "7")], &[], None).unwrap();
+        assert!(message_of_account(&db, &a, &ida[0]).is_ok());
+        let err = message_of_account(&db, &a, &idb[0]).unwrap_err();
+        assert!(err.contains("does not belong"), "{err}");
+    }
 }

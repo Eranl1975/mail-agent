@@ -151,6 +151,104 @@ fn addr_to_string(addr: &async_imap::imap_proto::types::Address<'_>) -> Option<S
     Some(format!("{mailbox}@{host}"))
 }
 
+// ── Moving one message ────────────────────────────────────────────────────────
+
+fn imap_error(message: String) -> AppError {
+    AppError::Provider {
+        provider: "imap".into(),
+        message,
+    }
+}
+
+/// Accept exactly one UID, never a set such as "1:*".
+fn parse_uid(value: &str) -> AppResult<u32> {
+    match value.parse::<u32>() {
+        Ok(uid) if uid > 0 && value.bytes().all(|b| b.is_ascii_digit()) => Ok(uid),
+        _ => Err(AppError::Validation(format!("invalid IMAP UID: {value}"))),
+    }
+}
+
+/// Quote a mailbox name for use in a command.
+fn quote_mailbox(name: &str) -> AppResult<String> {
+    if name.is_empty() || name.chars().any(|c| c.is_control()) {
+        return Err(AppError::Validation("invalid IMAP folder name".into()));
+    }
+    Ok(format!(
+        "\"{}\"",
+        name.replace('\\', "\\\\").replace('"', "\\\"")
+    ))
+}
+
+/// Move one message out of the selected mailbox without affecting any other.
+///
+/// A plain EXPUNGE permanently removes every message flagged \Deleted, including
+/// ones flagged by other mail clients, so it is never used here:
+///   1. MOVE (RFC 6851), if the server has it
+///   2. COPY, flag, then UID EXPUNGE of this UID only (UIDPLUS, RFC 4315)
+///   3. otherwise COPY and flag; the flagged original stays until the user's mail
+///      client or server cleans it up
+async fn move_uid<T>(
+    session: &mut async_imap::Session<T>,
+    uid: u32,
+    target_folder: &str,
+) -> AppResult<()>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    let uid = uid.to_string();
+    let mailbox = quote_mailbox(target_folder)?;
+    let capabilities = session
+        .capabilities()
+        .await
+        .map_err(|e| imap_error(format!("CAPABILITY: {e}")))?;
+
+    if capabilities.has_str("MOVE") {
+        return session
+            .run_command_and_check_ok(format!("UID MOVE {uid} {mailbox}"))
+            .await
+            .map_err(|e| imap_error(format!("UID MOVE to {target_folder}: {e}")));
+    }
+
+    session
+        .run_command_and_check_ok(format!("UID COPY {uid} {mailbox}"))
+        .await
+        .map_err(|e| imap_error(format!("UID COPY to {target_folder}: {e}")))?;
+    session
+        .run_command_and_check_ok(format!("UID STORE {uid} +FLAGS (\\Deleted)"))
+        .await
+        .map_err(|e| imap_error(format!("UID STORE \\Deleted: {e}")))?;
+
+    if capabilities.has_str("UIDPLUS") {
+        session
+            .run_command_and_check_ok(format!("UID EXPUNGE {uid}"))
+            .await
+            .map_err(|e| imap_error(format!("UID EXPUNGE: {e}")))?;
+    } else {
+        tracing::warn!(
+            "IMAP server has neither MOVE nor UIDPLUS; original left flagged as deleted"
+        );
+    }
+    Ok(())
+}
+
+/// The cursor may only pass messages that were really received. If the server did
+/// not return some of them, stop just before the first one so it is asked for again.
+fn next_uid_cursor(
+    previous: Option<&str>,
+    expected: &std::collections::HashSet<u32>,
+    received: &std::collections::HashSet<u32>,
+) -> Option<String> {
+    let old = previous.and_then(|c| c.parse::<u32>().ok()).unwrap_or(0);
+    let reached = match expected.difference(received).min() {
+        Some(missing) => missing - 1,
+        None => received.iter().max().copied().unwrap_or(0),
+    };
+    match reached.max(old) {
+        0 => previous.map(str::to_owned),
+        uid => Some(uid.to_string()),
+    }
+}
+
 // ── Public helpers called from commands layer ─────────────────────────────────
 
 /// Test IMAP connectivity + auth. Called during account setup.
@@ -202,7 +300,7 @@ impl MailProvider for ImapProvider {
             })?;
 
         let mut added: Vec<MessageEnvelope> = Vec::new();
-        let mut max_uid: Option<u32> = None;
+        let mut received = std::collections::HashSet::new();
 
         if !uid_set.is_empty() {
             let uid_range = uid_set
@@ -212,7 +310,7 @@ impl MailProvider for ImapProvider {
                 .join(",");
 
             let mut fetch_stream = session
-                .uid_fetch(&uid_range, "ENVELOPE INTERNALDATE RFC822.SIZE")
+                .uid_fetch(&uid_range, "(ENVELOPE INTERNALDATE RFC822.SIZE)")
                 .await
                 .map_err(|e| AppError::Provider {
                     provider: "imap".into(),
@@ -222,22 +320,20 @@ impl MailProvider for ImapProvider {
             while let Some(fetch_result) = fetch_stream.next().await {
                 let fetch = match fetch_result {
                     Ok(f) => f,
-                    Err(e) => {
-                        tracing::warn!("IMAP FETCH item error: {e}");
-                        continue;
-                    }
+                    // Skipping it would move the cursor past a message we never saw
+                    Err(e) => return Err(imap_error(format!("FETCH item: {e}"))),
                 };
 
                 let uid = match fetch.uid {
                     Some(u) => u,
                     None => continue,
                 };
-                max_uid = Some(max_uid.map_or(uid, |m: u32| m.max(uid)));
 
                 let envelope = match fetch.envelope() {
                     Some(e) => e,
                     None => continue,
                 };
+                received.insert(uid);
 
                 let subject = envelope
                     .subject
@@ -293,10 +389,7 @@ impl MailProvider for ImapProvider {
 
         let _ = session.logout().await;
 
-        // Advance cursor to highest UID seen (or keep old cursor if no new messages)
-        let next_cursor = max_uid
-            .map(|u| u.to_string())
-            .or_else(|| cursor.map(str::to_owned));
+        let next_cursor = next_uid_cursor(cursor, &uid_set, &received);
 
         Ok(SyncDelta {
             added,
@@ -321,7 +414,7 @@ impl MailProvider for ImapProvider {
 
         let (raw_mime, date_received) = {
             let mut stream = session
-                .uid_fetch(provider_msg_id, "BODY.PEEK[] INTERNALDATE")
+                .uid_fetch(provider_msg_id, "(BODY.PEEK[] INTERNALDATE)")
                 .await
                 .map_err(|e| AppError::Provider {
                     provider: "imap".into(),
@@ -470,6 +563,7 @@ impl MailProvider for ImapProvider {
         provider_msg_id: &str,
         target_folder: &str,
     ) -> AppResult<()> {
+        let uid = parse_uid(provider_msg_id)?;
         let mut session = open_session(&self.config, account_id).await?;
         session
             .select("INBOX")
@@ -479,37 +573,7 @@ impl MailProvider for ImapProvider {
                 message: format!("SELECT INBOX: {e}"),
             })?;
 
-        // COPY to target, then flag \Deleted + EXPUNGE
-        // (RFC 6851 UID MOVE is not universally supported)
-        session
-            .uid_copy(provider_msg_id, target_folder)
-            .await
-            .map_err(|e| AppError::Provider {
-                provider: "imap".into(),
-                message: format!("UID COPY to {target_folder}: {e}"),
-            })?;
-
-        {
-            let mut store_stream = session
-                .uid_store(provider_msg_id, "+FLAGS (\\Deleted)")
-                .await
-                .map_err(|e| AppError::Provider {
-                    provider: "imap".into(),
-                    message: format!("UID STORE \\Deleted: {e}"),
-                })?;
-            while store_stream.next().await.is_some() {}
-            // store_stream drops here, releasing borrow on session
-        }
-
-        {
-            let expunge_stream = session.expunge().await.map_err(|e| AppError::Provider {
-                provider: "imap".into(),
-                message: format!("EXPUNGE: {e}"),
-            })?;
-            let mut expunge_stream = Box::pin(expunge_stream);
-            while expunge_stream.next().await.is_some() {}
-            // expunge_stream drops here
-        }
+        move_uid(&mut session, uid, target_folder).await?;
 
         let _ = session.logout().await;
         Ok(())
@@ -525,5 +589,108 @@ impl MailProvider for ImapProvider {
         let _ = SecretStore::delete(&SecretStore::token_key("imap", account_id, "password"));
         let _ = SecretStore::delete(&SecretStore::token_key("imap", account_id, "access_token"));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    /// Run `move_uid` against a scripted server; returns the commands it received.
+    async fn run_move(capabilities: &str, fail_on: &'static str) -> (AppResult<()>, Vec<String>) {
+        let (client_io, server_io) = tokio::io::duplex(4096);
+        let caps = capabilities.to_owned();
+        let server = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(server_io);
+            let mut lines = BufReader::new(read).lines();
+            let mut seen = Vec::new();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let (tag, command) = line.split_once(' ').unwrap();
+                let mut answer = String::new();
+                if command == "CAPABILITY" {
+                    answer = format!("* CAPABILITY IMAP4rev1 {caps}\r\n");
+                }
+                let status = if !fail_on.is_empty() && command.starts_with(fail_on) {
+                    "NO"
+                } else {
+                    "OK"
+                };
+                answer += &format!("{tag} {status} done\r\n");
+                write.write_all(answer.as_bytes()).await.unwrap();
+                seen.push(command.to_owned());
+            }
+            seen
+        });
+        let client = ImapClient::new(client_io);
+        let mut session = client.login("u", "p").await.map_err(|e| e.0).unwrap();
+        let result = move_uid(&mut session, 42, "My \"Folder\"").await;
+        drop(session);
+        let commands = server.await.unwrap();
+        (result, commands[2..].to_vec()) // without LOGIN and CAPABILITY
+    }
+
+    #[tokio::test]
+    async fn uses_move_when_available() {
+        let (result, commands) = run_move("MOVE UIDPLUS", "").await;
+        result.unwrap();
+        assert_eq!(commands, [r#"UID MOVE 42 "My \"Folder\"""#]);
+    }
+
+    #[tokio::test]
+    async fn uidplus_expunges_only_the_moved_message() {
+        let (result, commands) = run_move("UIDPLUS", "").await;
+        result.unwrap();
+        assert_eq!(
+            commands,
+            [
+                r#"UID COPY 42 "My \"Folder\"""#,
+                r"UID STORE 42 +FLAGS (\Deleted)",
+                "UID EXPUNGE 42"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn never_expunges_without_uidplus() {
+        let (result, commands) = run_move("", "").await;
+        result.unwrap();
+        assert_eq!(commands.len(), 2);
+        assert!(commands.iter().all(|c| !c.contains("EXPUNGE")));
+    }
+
+    #[tokio::test]
+    async fn a_failed_copy_leaves_the_original_alone() {
+        let (result, commands) = run_move("UIDPLUS", "UID COPY").await;
+        assert!(result.is_err());
+        assert_eq!(commands.len(), 1);
+    }
+
+    #[test]
+    fn only_a_single_uid_is_accepted() {
+        assert_eq!(parse_uid("42").unwrap(), 42);
+        for bad in ["", "0", "1:*", "1,2", "*", "+5", "7 8"] {
+            assert!(parse_uid(bad).is_err(), "{bad}");
+        }
+        assert!(quote_mailbox("a\r\nb").is_err());
+    }
+
+    #[test]
+    fn cursor_stops_before_a_message_that_was_not_received() {
+        let set = |v: &[u32]| v.iter().copied().collect::<HashSet<_>>();
+        let next = |old, e: &[u32], r: &[u32]| next_uid_cursor(old, &set(e), &set(r));
+        assert_eq!(
+            next(Some("10"), &[11, 12], &[11, 12]).as_deref(),
+            Some("12")
+        );
+        assert_eq!(
+            next(Some("10"), &[11, 12, 13], &[11, 13]).as_deref(),
+            Some("11")
+        );
+        assert_eq!(next(Some("10"), &[11, 12], &[12]).as_deref(), Some("10"));
+        assert_eq!(next(Some("10"), &[], &[]).as_deref(), Some("10"));
+        assert_eq!(next(None, &[], &[]), None);
+        assert_eq!(next(None, &[1, 2], &[2]), None);
     }
 }

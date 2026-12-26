@@ -109,6 +109,18 @@ jobs:
           --ignore RUSTSEC-2026-0195
           --ignore RUSTSEC-2026-0185
 
+  # ── Python cleanup script ─────────────────────────────────────────────────
+  python:
+    name: Cleanup script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install pytest
+      - run: pytest tests/ -v
+
   # ── Frontend ──────────────────────────────────────────────────────────────
   frontend:
     name: Frontend
