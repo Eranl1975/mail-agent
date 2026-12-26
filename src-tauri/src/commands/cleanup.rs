@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::SystemTime;
 
 /// Find the Python executable on PATH.
@@ -36,7 +36,7 @@ fn find_script(resources: Option<PathBuf>) -> Result<PathBuf, String> {
         .ok_or_else(|| "mail_cleanup.py script not found".to_string())
 }
 
-/// Root of the mail downloaded by `sync_gmail.py`: `accounts/<address>/<sender>/*.eml`.
+/// Root of the mail downloaded by `sync_gmail.py`.
 pub fn mail_root(mail_dir: &Path) -> PathBuf {
     match std::env::var_os("MAIL_AGENT_BASE_DIR") {
         Some(root) => PathBuf::from(root),
@@ -57,12 +57,27 @@ fn quiet_command(program: &str) -> Command {
     command
 }
 
-/// Run the cleanup script. One run at a time, so a background cleanup and a
-/// restore started by the user never move the same files together.
-fn run_script(script: &Path, root: &Path, args: &[String]) -> Result<String, String> {
-    static RUNNING: Mutex<()> = Mutex::new(());
-    let _one_at_a_time = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+/// Folder of an account's mail: `<sender>/*.eml`. The same rule as `account_archive`
+/// in the script: a custom base folder has no `accounts` level.
+fn account_dir(root: &Path, address: &str) -> PathBuf {
+    let path = root.join("accounts").join(address);
+    let direct = root.join(address);
+    if !path.exists() && direct.exists() {
+        direct
+    } else {
+        path
+    }
+}
 
+/// Held during a script run, so a background cleanup and a restore started by
+/// the user never move the same files together.
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static RUNNING: Mutex<()> = Mutex::new(());
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Run the cleanup script. The caller holds `one_at_a_time`.
+fn run_script(script: &Path, root: &Path, args: &[String]) -> Result<String, String> {
     let output = quiet_command(find_python()?)
         .arg(script)
         .args(args)
@@ -109,20 +124,26 @@ pub struct BackgroundCleanup {
 }
 
 impl BackgroundCleanup {
-    /// `address` is the account alias, because the mail folder is named after it.
-    /// Returns None when there is nothing new to scan.
+    /// `address` names the mail folder. `enabled` is asked again right before the
+    /// script starts, because the user may have turned cleanup off meanwhile.
+    /// Returns None when nothing was run.
     pub fn run(
         &mut self,
         address: &str,
         root: &Path,
         resources: Option<PathBuf>,
+        enabled: impl Fn() -> bool,
     ) -> Result<Option<String>, String> {
-        // An IMAP account can have a free name; then it has no mail folder
+        // An IMAP user name does not have to be an address; then there is no mail folder
         let Ok(args) = build_args("auto-cleanup", false, Some(address), None, false) else {
             return Ok(None);
         };
+        let _guard = one_at_a_time();
+        if !enabled() {
+            return Ok(None);
+        }
         // Taken before the run, so mail that arrives during it is scanned next time
-        let Some(changed) = last_change(&root.join("accounts").join(address)) else {
+        let Some(changed) = last_change(&account_dir(root, address)) else {
             return Ok(None);
         };
         if self.cleaned.get(address) == Some(&changed) {
@@ -263,14 +284,19 @@ pub async fn run_cleanup(
     })?;
 
     let root = mail_root(&app.state::<crate::MailDataDir>().0);
-    tokio::task::spawn_blocking(move || run_script(&script, &root, &args))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let _guard = one_at_a_time();
+        run_script(&script, &root, &args)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{approved_args, build_args, find_script, run_script, BackgroundCleanup};
+    use super::{
+        account_dir, approved_args, build_args, find_script, run_script, BackgroundCleanup,
+    };
 
     const ACCT: Option<&str> = Some("a@example.com");
 
@@ -297,7 +323,11 @@ mod tests {
         std::fs::write(sender.join("keep.eml"), "From: friend@example.org\n\nhi\n").unwrap();
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut cleanup = BackgroundCleanup::default();
-        let mut run = |address: &str| cleanup.run(address, &root, Some(repo.clone())).unwrap();
+        let mut run = |address: &str| {
+            cleanup
+                .run(address, &root, Some(repo.clone()), || true)
+                .unwrap()
+        };
         let quarantine =
             root.join("_cleanup/accounts/a@example.com/quarantine/Shop (news@shop.example)");
 
@@ -317,6 +347,32 @@ mod tests {
         assert!(run("a@example.com").is_some());
         assert!(sender.join("promo.eml").exists());
 
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn background_cleanup_stops_when_turned_off() {
+        let root = std::env::temp_dir().join(format!("mail-agent-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("accounts/a@example.com")).unwrap();
+        let mut cleanup = BackgroundCleanup::default();
+        let off = cleanup.run("a@example.com", &root, None, || false);
+        assert!(off.unwrap().is_none() && !root.join("_cleanup").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_custom_base_folder_has_no_accounts_level() {
+        let root = std::env::temp_dir().join(format!("mail-agent-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("a@example.com")).unwrap();
+        assert_eq!(
+            account_dir(&root, "a@example.com"),
+            root.join("a@example.com")
+        );
+        std::fs::create_dir_all(root.join("accounts/a@example.com")).unwrap();
+        assert_eq!(
+            account_dir(&root, "a@example.com"),
+            root.join("accounts/a@example.com")
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

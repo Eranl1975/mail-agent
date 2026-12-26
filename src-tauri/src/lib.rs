@@ -163,16 +163,16 @@ pub fn run() {
                         continue;
                     }
 
-                    let accounts: Vec<(String, String)> = scheduler_handle
+                    let accounts: Vec<_> = scheduler_handle
                         .state::<Database>()
                         .list_accounts()
                         .unwrap_or_default()
                         .into_iter()
                         .filter(|a| a.enabled)
-                        .map(|a| (a.id, a.alias))
                         .collect();
 
-                    for (account_id, _) in &accounts {
+                    for account in &accounts {
+                        let account_id = &account.id;
                         let db = scheduler_handle.state::<Database>();
                         let audit = scheduler_handle.state::<AuditLogger>();
                         if let Err(e) = crate::commands::sync::run_sync(
@@ -190,20 +190,24 @@ pub fn run() {
                     // ── Post-sync cleanup ────────────────────────────────
                     // Move promotional mail to quarantine for each account if enabled.
                     // Nothing is deleted here; deletion needs the user's approval.
-                    if settings::auto_cleanup_enabled(&scheduler_handle.state::<Database>()) {
-                        let root = cleanup::mail_root(&scheduler_handle.state::<MailDataDir>().0);
-                        let resources = scheduler_handle.path().resource_dir().ok();
-                        let finished = tokio::task::spawn_blocking(move || {
-                            for (account_id, address) in &accounts {
-                                if let Err(e) = background.run(address, &root, resources.clone()) {
-                                    tracing::warn!(account_id, "background cleanup failed: {e}");
-                                }
+                    let app = scheduler_handle.clone();
+                    let finished = tokio::task::spawn_blocking(move || {
+                        let db = app.state::<Database>();
+                        let root = cleanup::mail_root(&app.state::<MailDataDir>().0);
+                        for account in &accounts {
+                            let Some(address) = accounts::mail_address(&db, account) else {
+                                continue;
+                            };
+                            let resources = app.path().resource_dir().ok();
+                            let enabled = || settings::auto_cleanup_enabled(&db);
+                            if let Err(e) = background.run(&address, &root, resources, enabled) {
+                                tracing::warn!(account.id, "background cleanup failed: {e}");
                             }
-                            background
-                        })
-                        .await;
-                        background = finished.unwrap_or_default();
-                    }
+                        }
+                        background
+                    })
+                    .await;
+                    background = finished.unwrap_or_default();
                 }
             });
 

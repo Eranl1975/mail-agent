@@ -146,6 +146,15 @@ def test_a_restored_message_that_was_locked_for_a_moment_stays(box, monkeypatch)
     assert len(reads) == 2 and (box.archive / "a.eml").exists() and box.quarantined() == []
 
 
+def test_finds_mail_that_sync_saved_directly_under_the_base_folder(box):
+    box.archive = box.root / ACCT / "Shop (news@shop.example)"
+    box.mail("a")
+    box.run("auto-cleanup", "--account", ACCT)
+    assert box.quarantined() == ["a.eml"]
+    box.run("restore", "--account", ACCT, "--execute")
+    assert (box.archive / "a.eml").exists()
+
+
 def test_an_unreadable_message_does_not_stop_the_cleanup(box):
     box.mail("a"), quarantine(box)
     box.run("restore", "--account", ACCT, "--execute")

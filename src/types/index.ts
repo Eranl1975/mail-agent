@@ -9,6 +9,8 @@ export interface Account {
   id: string;
   provider: Provider;
   alias: string;
+  /** Address that names the folder of downloaded mail; null when not known. */
+  mail_address: string | null;
   credential_ref: string;
   sync_state: Record<string, unknown>;
   enabled: boolean;

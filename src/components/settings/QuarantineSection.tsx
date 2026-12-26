@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import {
   RETENTION_DAYS,
   deleteQuarantine,
-  hasQuarantine,
   loadQuarantine,
   restoreQuarantine,
   type QuarantineSummary,
@@ -100,11 +99,11 @@ export function QuarantineSection({ autoCleanup, onToggleAutoCleanup }: Quaranti
       </label>
       {accounts.length === 0 && <div style={{ fontSize: "0.8rem", color: "#888" }}>No accounts.</div>}
       {accounts.map((a) =>
-        hasQuarantine(a) ? (
-          <AccountQuarantine key={a.id} address={a.alias} />
+        a.mail_address ? (
+          <AccountQuarantine key={a.id} address={a.mail_address} />
         ) : (
           <div key={a.id} style={{ fontSize: "0.8rem", color: "#888", marginBottom: "1rem" }}>
-            {a.alias}: not available, because the account name is not an email address.
+            {a.alias}: not available, because the email address of this account is not known.
           </div>
         ),
       )}

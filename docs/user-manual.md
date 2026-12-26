@@ -590,7 +590,7 @@ Each account gets its own folder under the mail data directory (see Section 9).
 A: It depends on your email volume and attachments. As a rough guide, 10,000 emails typically use about 1 GB. After cleanup, commercial/promotional emails are removed, which can reduce storage by 50-80%.
 
 **Q: Can I move the email storage to a different location?**
-A: Yes. Set the `MAIL_AGENT_BASE_DIR` environment variable to your preferred path before running the scripts. Both `sync_gmail.py` and `mail_cleanup.py` will use it automatically.
+A: Yes. Set the `MAIL_AGENT_BASE_DIR` environment variable to your preferred path before running the scripts. Both `sync_gmail.py` and `mail_cleanup.py` will use it automatically. Emails are then saved directly under that path, without an `accounts` folder.
 
 **Q: Do I need to keep my computer running for sync?**
 A: Only during the actual sync process. For the scheduled monthly sync, your computer needs to be on at the scheduled time (default: 1st of month, 3:00 AM).

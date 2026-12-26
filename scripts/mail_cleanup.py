@@ -296,6 +296,17 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def account_archive(account: str) -> Path:
+    """Folder of an account's mail.
+
+    With MAIL_AGENT_BASE_DIR set, sync_gmail.py saves directly under it, without
+    the 'accounts' level of the default location.
+    """
+    path = ARCHIVE_BASE / account
+    direct = _MAIL_ROOT / account
+    return direct if not path.exists() and direct.exists() else path
+
+
 def hash_or_none(path: Path) -> Optional[str]:
     """None when the file is missing or cannot be read."""
     try:
@@ -1201,7 +1212,7 @@ def main():
     account = getattr(args, "account", None)
     if account is not None and (Path(account).name != account or account in ("", ".", "..")):
         parser.error("--account must be a plain folder name")
-    account_dir = ARCHIVE_BASE / account if account else None
+    account_dir = account_archive(account) if account else None
     if args.command in ("restore", "delete") and not args.manifest:
         args.manifest = CLEANUP_BASE / account / "_manifest.jsonl"
 

@@ -1,5 +1,4 @@
 import { runCleanup } from "@/api/ipc";
-import type { Account } from "@/types";
 
 /** Days a message stays in quarantine before it can be deleted for good. */
 export const RETENTION_DAYS = 30;
@@ -22,9 +21,6 @@ function readCount(output: string, label: string): number {
   if (!count) throw new Error(`Unexpected reply from the cleanup script (no "${label}")`);
   return Number(count[1]);
 }
-
-/** The script keeps mail in a folder named after the address, so the alias must be one. */
-export const hasQuarantine = (account: Account): boolean => account.alias.includes("@");
 
 /** Counts only: both calls are dry runs. */
 export async function loadQuarantine(address: string): Promise<QuarantineSummary> {

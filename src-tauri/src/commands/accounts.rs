@@ -65,8 +65,35 @@ pub async fn add_account(
 }
 
 #[tauri::command]
-pub async fn list_accounts(db: State<'_, Database>) -> Result<Vec<Account>, String> {
-    db.list_accounts().map_err(|e| e.to_string())
+pub async fn list_accounts(db: State<'_, Database>) -> Result<Vec<ListedAccount>, String> {
+    let accounts = db.list_accounts().map_err(|e| e.to_string())?;
+    Ok(accounts
+        .into_iter()
+        .map(|account| ListedAccount {
+            mail_address: mail_address(&db, &account),
+            account,
+        })
+        .collect())
+}
+
+#[derive(Debug, Serialize)]
+pub struct ListedAccount {
+    #[serde(flatten)]
+    pub account: Account,
+    /// Names the folder of downloaded mail. None when the address is not known.
+    pub mail_address: Option<String>,
+}
+
+/// The address the user signs in with. The alias of an IMAP account is free text
+/// and could name the mailbox of another account, so it is never used for that.
+pub fn mail_address(db: &Database, account: &Account) -> Option<String> {
+    let address = if account.provider == "imap" {
+        let config = db.get_setting(&format!("imap_config_{}", account.id))?;
+        serde_json::from_str::<ImapConfig>(&config).ok()?.username
+    } else {
+        account.alias.clone()
+    };
+    address.contains('@').then_some(address)
 }
 
 /// Remove account, revoke tokens, and delete all local data.
@@ -249,4 +276,42 @@ fn insert_account_with_id(
         rusqlite::params![id, req.provider, req.alias, req.credential_ref],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::accounts::NewAccount;
+
+    #[test]
+    fn an_imap_alias_never_stands_for_the_mail_address() {
+        let db = Database::open_in_memory();
+        let add = |provider: &str, alias: &str| {
+            let new = NewAccount {
+                provider: provider.into(),
+                alias: alias.into(),
+                credential_ref: "ref".into(),
+            };
+            db.insert_account(&new).unwrap()
+        };
+        let gmail = add("gmail", "a@example.com");
+        assert_eq!(mail_address(&db, &gmail).unwrap(), "a@example.com");
+
+        let imap = add("imap", "a@example.com");
+        assert_eq!(mail_address(&db, &imap), None);
+        for (username, expected) in [("b@example.com", Some("b@example.com")), ("bob", None)] {
+            let config = ImapConfig {
+                imap_host: "h".into(),
+                imap_port: 993,
+                smtp_host: "h".into(),
+                smtp_port: 465,
+                username: username.into(),
+                auth_method: ImapAuthMethod::AppPassword,
+            };
+            let json = serde_json::to_string(&config).unwrap();
+            db.set_setting(&format!("imap_config_{}", imap.id), &json)
+                .unwrap();
+            assert_eq!(mail_address(&db, &imap).as_deref(), expected);
+        }
+    }
 }
