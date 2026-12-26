@@ -113,6 +113,15 @@ def test_cleanup_leaves_restored_mail_alone(box):
     assert (box.archive / "a.eml").exists() and box.quarantined() == ["b.eml"]
 
 
+def test_restored_mail_does_not_use_up_the_limit(box):
+    box.mail("a"), quarantine(box)
+    box.run("restore", "--account", ACCT, "--execute")
+    box.mail("b", "other"), box.run("scan", "--account", ACCT)
+    assert "Quarantine candidates: 1\n" in box.run("quarantine", "--account", ACCT)
+    box.run("quarantine", "--account", ACCT, "--limit", "1", "--execute")
+    assert box.quarantined() == ["b.eml"]
+
+
 def test_counts_the_app_reads(box):
     """src/api/quarantine.ts reads these lines."""
     box.mail("old"), quarantine(box), box.age(31)

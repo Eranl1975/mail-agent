@@ -763,6 +763,14 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
     # Sort by score descending (highest first)
     candidates.sort(key=lambda r: r.get("score", 0), reverse=True)
 
+    # Before the limit and the preview, so both describe what a live run would move
+    restored = restored_hashes(manifest_path)
+    if restored:
+        found = len(candidates)
+        candidates = [r for r in candidates if not Path(r["eml_path"]).exists()
+                      or sha256_file(Path(r["eml_path"])) not in restored]
+        print(f"Kept (restored by the user): {found - len(candidates)}")
+
     if limit:
         candidates = candidates[:limit]
 
@@ -780,9 +788,7 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
     # Live quarantine
     run_id = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     moved = 0
-    kept = 0
     errors = 0
-    restored = restored_hashes(manifest_path)
 
     manifest_f = open(manifest_path, "a", encoding="utf-8")
 
@@ -795,9 +801,6 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
 
             # Compute hash before moving
             eml_hash = sha256_file(src_eml)
-            if eml_hash in restored:
-                kept += 1
-                continue
 
             sender_folder = rec.get("sender_folder", "unknown")
             dst_dir = quarantine_dir / sender_folder
@@ -852,7 +855,6 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
 
     print(f"\n\nQuarantine complete:")
     print(f"  Moved: {moved}")
-    print(f"  Kept (restored by the user): {kept}")
     print(f"  Errors: {errors}")
     print(f"  Empty folders removed: {cleaned}")
     print(f"  Manifest: {manifest_path}")

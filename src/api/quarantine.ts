@@ -13,8 +13,12 @@ export interface QuarantineSummary {
 
 /** Read "<label>: <number>" from the script output. An unreadable reply is an error, never 0. */
 function readCount(output: string, label: string): number {
-  const line = output.split(/\r?\n/).find((l) => l.trim().startsWith(label));
-  const count = line && /:\s*(\d+)\s*$/.exec(line);
+  // Progress lines ("Restored 100/250...") have no "label: number" form and are passed over
+  const count = output
+    .split(/[\r\n]+/)
+    .filter((l) => l.trim().startsWith(label))
+    .map((l) => /:\s*(\d+)\s*$/.exec(l))
+    .find((m) => m !== null);
   if (!count) throw new Error(`Unexpected reply from the cleanup script (no "${label}")`);
   return Number(count[1]);
 }

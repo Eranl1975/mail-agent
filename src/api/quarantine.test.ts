@@ -32,6 +32,11 @@ describe("quarantine", () => {
     expect(run).toHaveBeenCalledWith("restore", false, A);
   });
 
+  it("reads the total after progress lines", async () => {
+    run.mockResolvedValueOnce("Restore candidates: 200\n\r  Restored 100/200...\r  Restored 200/200...\n\nRestore complete:\n  Restored: 200\n  Hash mismatches (skipped): 0\n  Errors: 0\n");
+    expect(await restoreQuarantine(A)).toBe("Restored 200.");
+  });
+
   it("tells a cancelled deletion from a failed one", async () => {
     run.mockResolvedValueOnce("Delete candidates (quarantined > 30 days ago): 2\n\nDelete complete:\n  Deleted: 2\n  Freed: 0.1 MB\n");
     expect(await deleteQuarantine(A)).toBe("Permanently deleted 2.");
