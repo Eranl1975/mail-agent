@@ -1,4 +1,6 @@
 """Regression tests for scripts/mail_cleanup.py. Synthetic mail in temporary folders only."""
+import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -120,6 +122,28 @@ def test_restored_mail_does_not_use_up_the_limit(box):
     assert "Quarantine candidates: 1\n" in box.run("quarantine", "--account", ACCT)
     box.run("quarantine", "--account", ACCT, "--limit", "1", "--execute")
     assert box.quarantined() == ["b.eml"]
+
+
+def test_a_restored_message_that_was_locked_for_a_moment_stays(box, monkeypatch):
+    box.mail("a"), quarantine(box)
+    box.run("restore", "--account", ACCT, "--execute"), box.run("scan", "--account", ACCT)
+    spec = importlib.util.spec_from_file_location("mail_cleanup", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO()))
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(io.BytesIO()))
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "CLEANUP_BASE", box.cleanup.parent)
+    real, reads = mod.sha256_file, []
+
+    def locked_once(path):
+        reads.append(path)
+        if len(reads) == 1:
+            raise PermissionError(path)
+        return real(path)
+
+    monkeypatch.setattr(mod, "sha256_file", locked_once)
+    mod.run_quarantine(box.root / "accounts" / ACCT, dry_run=False)
+    assert len(reads) == 2 and (box.archive / "a.eml").exists() and box.quarantined() == []
 
 
 def test_an_unreadable_message_does_not_stop_the_cleanup(box):

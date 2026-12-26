@@ -802,15 +802,14 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
     try:
         for rec in candidates:
             src_eml = Path(rec["eml_path"])
-            if not src_eml.exists():
-                errors += 1
-                continue
 
             # Compute hash before moving
             eml_hash = hash_or_none(src_eml)
             if eml_hash is None:
                 print(f"  WARN: cannot read {src_eml.name}, left in place")
                 errors += 1
+                continue
+            if eml_hash in restored:  # could not be read when the candidates were filtered
                 continue
 
             sender_folder = rec.get("sender_folder", "unknown")
