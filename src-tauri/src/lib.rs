@@ -148,6 +148,7 @@ pub fn run() {
             // ── Background sync scheduler ─────────────────────────────────
             let scheduler_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                let mut background = cleanup::BackgroundCleanup::default();
                 loop {
                     let interval_secs = scheduler_handle
                         .state::<Database>()
@@ -162,16 +163,16 @@ pub fn run() {
                         continue;
                     }
 
-                    let account_ids: Vec<String> = scheduler_handle
+                    let accounts: Vec<(String, String)> = scheduler_handle
                         .state::<Database>()
                         .list_accounts()
                         .unwrap_or_default()
                         .into_iter()
                         .filter(|a| a.enabled)
-                        .map(|a| a.id)
+                        .map(|a| (a.id, a.alias))
                         .collect();
 
-                    for account_id in &account_ids {
+                    for (account_id, _) in &accounts {
                         let db = scheduler_handle.state::<Database>();
                         let audit = scheduler_handle.state::<AuditLogger>();
                         if let Err(e) = crate::commands::sync::run_sync(
@@ -189,20 +190,19 @@ pub fn run() {
                     // ── Post-sync cleanup ────────────────────────────────
                     // Move promotional mail to quarantine for each account if enabled.
                     // Nothing is deleted here; deletion needs the user's approval.
-                    let cleanup_enabled = scheduler_handle
-                        .state::<Database>()
-                        .get_setting("auto_cleanup_enabled")
-                        .and_then(|s| s.parse::<bool>().ok())
-                        .unwrap_or(true); // enabled by default
-
-                    if cleanup_enabled {
-                        for account_id in &account_ids {
-                            let acct_id = account_id.clone();
-                            let _ = tokio::task::spawn_blocking(move || {
-                                crate::commands::cleanup::run_post_sync_cleanup(&acct_id)
-                            })
-                            .await;
-                        }
+                    if settings::auto_cleanup_enabled(&scheduler_handle.state::<Database>()) {
+                        let root = cleanup::mail_root(&scheduler_handle.state::<MailDataDir>().0);
+                        let resources = scheduler_handle.path().resource_dir().ok();
+                        let finished = tokio::task::spawn_blocking(move || {
+                            for (account_id, address) in &accounts {
+                                if let Err(e) = background.run(address, &root, resources.clone()) {
+                                    tracing::warn!(account_id, "background cleanup failed: {e}");
+                                }
+                            }
+                            background
+                        })
+                        .await;
+                        background = finished.unwrap_or_default();
                     }
                 }
             });

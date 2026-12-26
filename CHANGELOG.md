@@ -19,6 +19,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A message can be moved or opened only through the account that owns it
 
 ### Fixed
+- Background cleanup looks in the folder of the account's address (it used an internal id and never found any mail), runs only when mail was added, and can be turned off in Settings > Quarantine
 - The app may call its cleanup command (its permission was missing), and installers include the cleanup script
 - Gmail sync reads every page, stores a history cursor, and falls back to a full sync when the cursor expired
 - Messages, removals and the sync cursor are stored in one transaction

@@ -1,16 +1,20 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 /// Find the Python executable on PATH.
 fn find_python() -> Result<&'static str, String> {
     ["python", "python3", "py"]
         .iter()
-        .find(|p| Command::new(p).arg("--version").output().is_ok())
+        .find(|p| quiet_command(p).arg("--version").output().is_ok())
         .copied()
         .ok_or_else(|| "Python not found on PATH".to_string())
 }
 
 /// Find the mail_cleanup.py script: the bundled copy, or relative to the executable.
-fn find_script(resources: Option<std::path::PathBuf>) -> Result<std::path::PathBuf, String> {
+fn find_script(resources: Option<PathBuf>) -> Result<PathBuf, String> {
     let exe_dir = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .parent()
@@ -22,7 +26,7 @@ fn find_script(resources: Option<std::path::PathBuf>) -> Result<std::path::PathB
         exe_dir.join("../../../scripts/mail_cleanup.py"),
         exe_dir.join("../../scripts/mail_cleanup.py"),
         exe_dir.join("scripts/mail_cleanup.py"),
-        std::path::PathBuf::from("scripts/mail_cleanup.py"),
+        PathBuf::from("scripts/mail_cleanup.py"),
     ];
 
     bundled
@@ -32,33 +36,102 @@ fn find_script(resources: Option<std::path::PathBuf>) -> Result<std::path::PathB
         .ok_or_else(|| "mail_cleanup.py script not found".to_string())
 }
 
-/// Run automatic post-sync cleanup for an account.
-/// Called by the background scheduler after each sync cycle.
-/// Runs: auto-cleanup (scan → quarantine). Never deletes: permanent deletion
-/// always needs explicit user approval through `run_cleanup`.
-pub fn run_post_sync_cleanup(account: &str) -> Result<String, String> {
-    let python = find_python()?;
-    let script = find_script(None)?;
+/// Root of the mail downloaded by `sync_gmail.py`: `accounts/<address>/<sender>/*.eml`.
+pub fn mail_root(mail_dir: &Path) -> PathBuf {
+    match std::env::var_os("MAIL_AGENT_BASE_DIR") {
+        Some(root) => PathBuf::from(root),
+        None => mail_dir.parent().unwrap_or(mail_dir).to_path_buf(),
+    }
+}
 
-    let output = Command::new(python)
-        .args([
-            script.to_string_lossy().as_ref(),
-            "auto-cleanup",
-            "--account",
-            account,
-        ])
+/// A command that opens no console window over the app.
+fn quiet_command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// Run the cleanup script. One run at a time, so a background cleanup and a
+/// restore started by the user never move the same files together.
+fn run_script(script: &Path, root: &Path, args: &[String]) -> Result<String, String> {
+    static RUNNING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+
+    let output = quiet_command(find_python()?)
+        .arg(script)
+        .args(args)
+        .env("MAIL_AGENT_BASE_DIR", root)
         .output()
-        .map_err(|e| format!("cleanup script failed: {e}"))?;
+        .map_err(|e| format!("failed to run cleanup script: {e}"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!(
-            "cleanup exited {:?}: {stderr}",
+            "cleanup script exited with code {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
             output.status.code()
         ));
     }
-    Ok(stdout)
+
+    Ok(if stderr.is_empty() {
+        stdout
+    } else {
+        format!("{stdout}\n--- stderr ---\n{stderr}")
+    })
+}
+
+/// Latest change of an account's mail folder. Adding or removing a message
+/// changes the time of its sender folder. None: no mail was downloaded.
+fn last_change(account_dir: &Path) -> Option<SystemTime> {
+    let mut latest = std::fs::metadata(account_dir).ok()?.modified().ok()?;
+    for entry in std::fs::read_dir(account_dir).ok()?.flatten() {
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_dir() {
+                latest = latest.max(meta.modified().unwrap_or(latest));
+            }
+        }
+    }
+    Some(latest)
+}
+
+/// Automatic cleanup after a background sync: scan and quarantine. Never
+/// deletes: permanent deletion needs the user's approval through `run_cleanup`.
+#[derive(Default)]
+pub struct BackgroundCleanup {
+    cleaned: HashMap<String, SystemTime>,
+}
+
+impl BackgroundCleanup {
+    /// `address` is the account alias, because the mail folder is named after it.
+    /// Returns None when there is nothing new to scan.
+    pub fn run(
+        &mut self,
+        address: &str,
+        root: &Path,
+        resources: Option<PathBuf>,
+    ) -> Result<Option<String>, String> {
+        // An IMAP account can have a free name; then it has no mail folder
+        let Ok(args) = build_args("auto-cleanup", false, Some(address), None, false) else {
+            return Ok(None);
+        };
+        // Taken before the run, so mail that arrives during it is scanned next time
+        let Some(changed) = last_change(&root.join("accounts").join(address)) else {
+            return Ok(None);
+        };
+        if self.cleaned.get(address) == Some(&changed) {
+            return Ok(None);
+        }
+        let output = run_script(&find_script(resources)?, root, &args)?;
+        self.cleaned.insert(address.to_owned(), changed);
+        Ok(Some(output))
+    }
 }
 
 const VALID_MODES: [&str; 7] = [
@@ -185,43 +258,19 @@ pub async fn run_cleanup(
     use tauri::Manager;
 
     let script = find_script(app.path().resource_dir().ok())?;
-    let mut args = vec![script.to_string_lossy().to_string()];
-    args.extend(approved_args(
-        &mode,
-        dry_run,
-        account.as_deref(),
-        limit,
-        |account| confirm_delete(&app, account),
-    )?);
+    let args = approved_args(&mode, dry_run, account.as_deref(), limit, |account| {
+        confirm_delete(&app, account)
+    })?;
 
-    let python = find_python()?;
-
-    // Run the script
-    let output = Command::new(python)
-        .args(&args)
-        .output()
-        .map_err(|e| format!("failed to run cleanup script: {e}"))?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-
-    if !output.status.success() {
-        return Err(format!(
-            "cleanup script exited with code {:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-            output.status.code()
-        ));
-    }
-
-    Ok(if stderr.is_empty() {
-        stdout
-    } else {
-        format!("{stdout}\n--- stderr ---\n{stderr}")
-    })
+    let root = mail_root(&app.state::<crate::MailDataDir>().0);
+    tokio::task::spawn_blocking(move || run_script(&script, &root, &args))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{approved_args, build_args, find_script};
+    use super::{approved_args, build_args, find_script, run_script, BackgroundCleanup};
 
     const ACCT: Option<&str> = Some("a@example.com");
 
@@ -234,6 +283,41 @@ mod tests {
             serde_json::from_str(include_str!("../../capabilities/default.json")).unwrap();
         let granted = capability["permissions"].as_array().unwrap();
         assert!(granted.contains(&"allow-run-cleanup".into()));
+    }
+
+    /// Runs the real script on synthetic mail in a temporary folder.
+    #[test]
+    fn background_cleanup_quarantines_the_mail_of_the_account() {
+        let root = std::env::temp_dir().join(format!("mail-agent-{}", uuid::Uuid::new_v4()));
+        let sender = root.join("accounts/a@example.com/Shop (news@shop.example)");
+        std::fs::create_dir_all(&sender).unwrap();
+        let promo = "From: n@shop.example\nSubject: hello\nList-Unsubscribe: <u>\nList-ID: <l>\n\
+                     Precedence: bulk\n\nunsubscribe\n";
+        std::fs::write(sender.join("promo.eml"), promo).unwrap();
+        std::fs::write(sender.join("keep.eml"), "From: friend@example.org\n\nhi\n").unwrap();
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut cleanup = BackgroundCleanup::default();
+        let mut run = |address: &str| cleanup.run(address, &root, Some(repo.clone())).unwrap();
+        let quarantine =
+            root.join("_cleanup/accounts/a@example.com/quarantine/Shop (news@shop.example)");
+
+        assert!(run("a@example.com").is_some());
+        assert!(quarantine.join("promo.eml").exists());
+        assert!(!sender.join("promo.eml").exists() && sender.join("keep.eml").exists());
+
+        // The move itself changed the folder; after that there is nothing new to scan
+        assert!(run("a@example.com").is_some());
+        assert!(run("a@example.com").is_none());
+        // No mail folder, or a name that is no address
+        assert!(run("other@example.com").is_none() && run("Work").is_none());
+
+        // Restored through the app's command: seen as a change, but not taken again
+        let args = build_args("restore", false, ACCT, None, false).unwrap();
+        run_script(&repo.join("scripts/mail_cleanup.py"), &root, &args).unwrap();
+        assert!(run("a@example.com").is_some());
+        assert!(sender.join("promo.eml").exists());
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

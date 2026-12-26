@@ -14,10 +14,18 @@ const SETTINGS_ALLOWLIST: &[&str] = &[
     "notification_desktop",
     "default_taxonomy",
     "sync_interval_seconds",
+    "auto_cleanup_enabled",
 ];
 
 /// These settings require a proper recorded consent — block enabling via simple toggle.
 const CONSENT_GATED: &[&str] = &["cloud_ai_enabled", "cloud_asr_enabled"];
+
+/// Background cleanup is on unless the user turned it off.
+pub fn auto_cleanup_enabled(db: &Database) -> bool {
+    db.get_setting("auto_cleanup_enabled")
+        .and_then(|s| s.parse::<bool>().ok())
+        .unwrap_or(true)
+}
 
 #[tauri::command]
 pub async fn get_settings(db: State<'_, Database>) -> Result<serde_json::Value, String> {
@@ -44,6 +52,7 @@ pub async fn get_settings(db: State<'_, Database>) -> Result<serde_json::Value, 
         "notification_desktop":  get_bool("notification_desktop"),
         "default_taxonomy":      get_str("default_taxonomy"),
         "sync_interval_seconds": get_i64("sync_interval_seconds"),
+        "auto_cleanup_enabled":  auto_cleanup_enabled(&db),
     }))
 }
 

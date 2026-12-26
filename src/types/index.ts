@@ -141,6 +141,7 @@ export interface AppSettings {
   notification_desktop: boolean;
   default_taxonomy: string;
   sync_interval_seconds: number;
+  auto_cleanup_enabled: boolean;
 }
 
 // ── Sync ──────────────────────────────────────────────────────────────────────

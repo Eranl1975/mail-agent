@@ -78,7 +78,12 @@ function AccountQuarantine({ address }: { address: string }) {
   );
 }
 
-export function QuarantineSection() {
+interface QuarantineSectionProps {
+  autoCleanup: boolean;
+  onToggleAutoCleanup: () => void;
+}
+
+export function QuarantineSection({ autoCleanup, onToggleAutoCleanup }: QuarantineSectionProps) {
   const accounts = useAccountsStore((s) => s.accounts);
 
   return (
@@ -89,6 +94,10 @@ export function QuarantineSection() {
         quarantine. Only mail quarantined more than {RETENTION_DAYS} days ago can be deleted
         permanently, and you are asked to confirm first. Mail on the server is not changed.
       </p>
+      <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem", cursor: "pointer" }}>
+        <input type="checkbox" checked={autoCleanup} onChange={onToggleAutoCleanup} />
+        Move promotional mail to quarantine automatically
+      </label>
       {accounts.length === 0 && <div style={{ fontSize: "0.8rem", color: "#888" }}>No accounts.</div>}
       {accounts.map((a) =>
         hasQuarantine(a) ? (

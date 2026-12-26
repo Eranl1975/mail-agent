@@ -105,7 +105,10 @@ export function SettingsPage() {
         </label>
       </section>
 
-      <QuarantineSection />
+      <QuarantineSection
+        autoCleanup={settings.auto_cleanup_enabled}
+        onToggleAutoCleanup={() => toggle("auto_cleanup_enabled", settings.auto_cleanup_enabled)}
+      />
 
       <section>
         <h3 style={{ fontSize: "0.95rem" }}>Sync</h3>

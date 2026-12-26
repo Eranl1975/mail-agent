@@ -531,7 +531,7 @@ If Python is installed but not found, try `python3` or `py` instead of `python`.
 
 **Solution:**
 - If the cleanup just ran, check the quarantine folder inside the `_cleanup` directory under your mail data root (see Section 9 for your platform's location).
-- In the desktop app, open **Settings > Quarantine** and choose **Restore all**. Restored emails are not quarantined again. **Delete permanently** removes only emails quarantined more than 30 days ago, after you confirm.
+- In the desktop app, open **Settings > Quarantine** and choose **Restore all**. Restored emails are not quarantined again. **Delete permanently** removes only emails quarantined more than 30 days ago, after you confirm. The same section turns automatic cleanup on or off.
 - Or run the restore command with the manifest path:
   ```
   python scripts/mail_cleanup.py restore --manifest /path/to/_manifest.jsonl --execute
