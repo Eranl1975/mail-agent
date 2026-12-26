@@ -8,6 +8,10 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Settings > Quarantine: restore quarantined mail, or permanently delete mail quarantined more than 30 days ago
+- Mail the user restored is not quarantined again
+
 ### Security and data safety
 - IMAP move can no longer expunge unrelated messages: `UID MOVE`, or `UID EXPUNGE` of exactly the moved message; never a plain `EXPUNGE`
 - Automatic cleanup after a sync only quarantines. Permanent deletion needs explicit approval (or `--delete-this-run` on the command line)
@@ -15,6 +19,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A message can be moved or opened only through the account that owns it
 
 ### Fixed
+- The app may call its cleanup command (its permission was missing), and installers include the cleanup script
 - Gmail sync reads every page, stores a history cursor, and falls back to a full sync when the cursor expired
 - Messages, removals and the sync cursor are stored in one transaction
 - Long non-ASCII subjects no longer panic in rule matching

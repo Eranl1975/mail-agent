@@ -9,14 +9,15 @@ fn find_python() -> Result<&'static str, String> {
         .ok_or_else(|| "Python not found on PATH".to_string())
 }
 
-/// Find the mail_cleanup.py script relative to the executable.
-fn find_script() -> Result<std::path::PathBuf, String> {
+/// Find the mail_cleanup.py script: the bundled copy, or relative to the executable.
+fn find_script(resources: Option<std::path::PathBuf>) -> Result<std::path::PathBuf, String> {
     let exe_dir = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .parent()
         .ok_or("cannot resolve exe directory")?
         .to_path_buf();
 
+    let bundled = resources.map(|dir| dir.join("scripts/mail_cleanup.py"));
     let candidates = [
         exe_dir.join("../../../scripts/mail_cleanup.py"),
         exe_dir.join("../../scripts/mail_cleanup.py"),
@@ -24,10 +25,10 @@ fn find_script() -> Result<std::path::PathBuf, String> {
         std::path::PathBuf::from("scripts/mail_cleanup.py"),
     ];
 
-    candidates
-        .iter()
+    bundled
+        .into_iter()
+        .chain(candidates)
         .find(|p| p.exists())
-        .cloned()
         .ok_or_else(|| "mail_cleanup.py script not found".to_string())
 }
 
@@ -37,7 +38,7 @@ fn find_script() -> Result<std::path::PathBuf, String> {
 /// always needs explicit user approval through `run_cleanup`.
 pub fn run_post_sync_cleanup(account: &str) -> Result<String, String> {
     let python = find_python()?;
-    let script = find_script()?;
+    let script = find_script(None)?;
 
     let output = Command::new(python)
         .args([
@@ -181,7 +182,10 @@ pub async fn run_cleanup(
     account: Option<String>,
     limit: Option<u32>,
 ) -> Result<String, String> {
-    let mut args = vec![find_script()?.to_string_lossy().to_string()];
+    use tauri::Manager;
+
+    let script = find_script(app.path().resource_dir().ok())?;
+    let mut args = vec![script.to_string_lossy().to_string()];
     args.extend(approved_args(
         &mode,
         dry_run,
@@ -217,9 +221,30 @@ pub async fn run_cleanup(
 
 #[cfg(test)]
 mod tests {
-    use super::{approved_args, build_args};
+    use super::{approved_args, build_args, find_script};
 
     const ACCT: Option<&str> = Some("a@example.com");
+
+    #[test]
+    fn the_interface_may_call_the_cleanup_command() {
+        // With permission files present, Tauri rejects a command that has no permission
+        let permission = include_str!("../../permissions/cleanup.toml");
+        assert!(permission.contains("commands.allow = [\"run_cleanup\"]"));
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/default.json")).unwrap();
+        let granted = capability["permissions"].as_array().unwrap();
+        assert!(granted.contains(&"allow-run-cleanup".into()));
+    }
+
+    #[test]
+    fn the_bundled_script_is_found_first() {
+        let dir = std::env::temp_dir().join(format!("mail-agent-{}", uuid::Uuid::new_v4()));
+        let script = dir.join("scripts/mail_cleanup.py");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        assert_eq!(find_script(Some(dir.clone())).unwrap(), script);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn dry_run_reaches_every_mode_that_moves_or_deletes() {

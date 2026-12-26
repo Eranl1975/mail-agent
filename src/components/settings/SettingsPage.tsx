@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getSettings, updateSetting } from "@/api/ipc";
+import { QuarantineSection } from "@/components/settings/QuarantineSection";
 import type { AppSettings } from "@/types";
 
 export function SettingsPage() {
@@ -103,6 +104,8 @@ export function SettingsPage() {
           Badge counter
         </label>
       </section>
+
+      <QuarantineSection />
 
       <section>
         <h3 style={{ fontSize: "0.95rem" }}>Sync</h3>

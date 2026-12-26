@@ -105,6 +105,24 @@ def test_same_name_does_not_overwrite_in_quarantine_or_restore(box):
     assert all(w in texts for w in ("one", "two", "three")) and box.quarantined() == []
 
 
+def test_cleanup_leaves_restored_mail_alone(box):
+    box.mail("a"), quarantine(box)
+    assert "\n  Restored: 1\n  Hash mismatches (skipped): 0\n  Errors: 0\n" in box.run("restore", "--account", ACCT, "--execute")
+    box.mail("b", "other")
+    box.run("auto-cleanup", "--account", ACCT)
+    assert (box.archive / "a.eml").exists() and box.quarantined() == ["b.eml"]
+
+
+def test_counts_the_app_reads(box):
+    """src/api/quarantine.ts reads these lines."""
+    box.mail("old"), quarantine(box), box.age(31)
+    box.mail("new", "other"), quarantine(box)
+    assert box.run("restore", "--account", ACCT, "--dry-run").startswith("Restore candidates: 2\n")
+    assert box.run("delete", "--account", ACCT, "--dry-run").startswith(
+        "Delete candidates (quarantined > 30 days ago): 1\n")
+    assert "\n  Deleted: 1\n" in box.run("delete", "--account", ACCT, "--execute")
+
+
 def test_restore_and_delete_accept_account_or_manifest(box):
     box.mail("a"), quarantine(box)
     box.run("restore", "--manifest", str(box.manifest), "--execute")

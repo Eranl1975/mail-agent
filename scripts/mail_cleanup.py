@@ -716,6 +716,21 @@ def active_quarantine(manifest_path: Path) -> list:
     return list(active.values())
 
 
+def restored_hashes(manifest_path: Path) -> set:
+    """Hashes of the messages the user restored. Cleanup must not take them again."""
+    hashes = set()
+    if manifest_path.exists():
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if rec.get("event") == "restore" and rec.get("sha256_eml"):
+                    hashes.add(rec["sha256_eml"])
+    return hashes
+
+
 def run_quarantine(account_dir: Path, dry_run: bool = True,
                    limit: Optional[int] = None, include_review: bool = False,
                    results_path: Optional[Path] = None) -> Optional[str]:
@@ -765,7 +780,9 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
     # Live quarantine
     run_id = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     moved = 0
+    kept = 0
     errors = 0
+    restored = restored_hashes(manifest_path)
 
     manifest_f = open(manifest_path, "a", encoding="utf-8")
 
@@ -776,13 +793,16 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
                 errors += 1
                 continue
 
+            # Compute hash before moving
+            eml_hash = sha256_file(src_eml)
+            if eml_hash in restored:
+                kept += 1
+                continue
+
             sender_folder = rec.get("sender_folder", "unknown")
             dst_dir = quarantine_dir / sender_folder
             dst_dir.mkdir(parents=True, exist_ok=True)
             dst_eml = free_path(dst_dir / src_eml.name)
-
-            # Compute hash before moving
-            eml_hash = sha256_file(src_eml)
 
             # Move .eml
             shutil.move(str(src_eml), str(dst_eml))
@@ -832,6 +852,7 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
 
     print(f"\n\nQuarantine complete:")
     print(f"  Moved: {moved}")
+    print(f"  Kept (restored by the user): {kept}")
     print(f"  Errors: {errors}")
     print(f"  Empty folders removed: {cleaned}")
     print(f"  Manifest: {manifest_path}")

@@ -1,0 +1,5 @@
+# Permanent deletion is also confirmed in a native dialog that the renderer cannot answer.
+[[permission]]
+identifier = "allow-run-cleanup"
+description = "Enables the run_cleanup command."
+commands.allow = ["run_cleanup"]

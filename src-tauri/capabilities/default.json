@@ -12,6 +12,7 @@
     "allow-voice",
     "allow-export",
     "allow-settings",
+    "allow-run-cleanup",
     "notification:default",
     "updater:default"
   ]
