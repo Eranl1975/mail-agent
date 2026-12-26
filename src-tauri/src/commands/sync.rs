@@ -12,6 +12,36 @@ use crate::storage::{
     messages::{NewMessage, Removals},
 };
 
+/// One lock per account. A sync and a move must not overlap: a sync that saw the
+/// message in the inbox, or saw it leave, would undo or hide the move.
+pub fn account_lock(account_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    LOCKS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(account_id.to_owned())
+        .or_default()
+        .clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::account_lock;
+
+    #[tokio::test]
+    async fn a_sync_and_a_move_of_one_account_take_turns() {
+        let lock = account_lock("lock-test-a");
+        let held = lock.lock().await;
+        assert!(account_lock("lock-test-a").try_lock().is_err());
+        assert!(account_lock("lock-test-b").try_lock().is_ok());
+        drop(held);
+        assert!(account_lock("lock-test-a").try_lock().is_ok());
+    }
+}
+
 /// Core sync logic — called by both the IPC command and the background scheduler.
 pub async fn run_sync(
     account_id: &str,
@@ -19,6 +49,9 @@ pub async fn run_sync(
     app_handle: &tauri::AppHandle,
     audit: &crate::audit::logger::AuditLogger,
 ) -> Result<(), String> {
+    let lock = account_lock(account_id);
+    let _turn = lock.lock().await;
+
     let account = db
         .get_account(account_id)
         .map_err(|e| e.to_string())?

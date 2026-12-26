@@ -100,6 +100,10 @@ pub async fn move_message(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("account {account_id} not found"))?;
 
+    // Until the local folder is updated too, no sync may run for this account
+    let lock = super::sync::account_lock(&account_id);
+    let _turn = lock.lock().await;
+
     let msg = message_of_account(&db, &account_id, &message_id)?;
 
     use crate::providers::{
