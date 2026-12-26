@@ -122,6 +122,17 @@ def test_restored_mail_does_not_use_up_the_limit(box):
     assert box.quarantined() == ["b.eml"]
 
 
+def test_an_unreadable_message_does_not_stop_the_cleanup(box):
+    box.mail("a"), quarantine(box)
+    box.run("restore", "--account", ACCT, "--execute")
+    bad = box.mail("b", "other")
+    box.mail("c", "third"), box.run("scan", "--account", ACCT)
+    bad.unlink(), bad.mkdir()  # exists, but reading it fails on every system
+    box.run("quarantine", "--account", ACCT)
+    assert "Errors: 1\n" in box.run("quarantine", "--account", ACCT, "--execute")
+    assert box.quarantined() == ["c.eml"] and bad.exists()
+
+
 def test_counts_the_app_reads(box):
     """src/api/quarantine.ts reads these lines."""
     box.mail("old"), quarantine(box), box.age(31)

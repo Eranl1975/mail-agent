@@ -296,6 +296,14 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def hash_or_none(path: Path) -> Optional[str]:
+    """None when the file is missing or cannot be read."""
+    try:
+        return sha256_file(path)
+    except OSError:
+        return None
+
+
 def sender_domain(email_addr: str) -> str:
     parts = email_addr.rsplit("@", 1)
     return parts[1].lower() if len(parts) == 2 else ""
@@ -767,8 +775,7 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
     restored = restored_hashes(manifest_path)
     if restored:
         found = len(candidates)
-        candidates = [r for r in candidates if not Path(r["eml_path"]).exists()
-                      or sha256_file(Path(r["eml_path"])) not in restored]
+        candidates = [r for r in candidates if hash_or_none(Path(r["eml_path"])) not in restored]
         print(f"Kept (restored by the user): {found - len(candidates)}")
 
     if limit:
@@ -800,7 +807,11 @@ def run_quarantine(account_dir: Path, dry_run: bool = True,
                 continue
 
             # Compute hash before moving
-            eml_hash = sha256_file(src_eml)
+            eml_hash = hash_or_none(src_eml)
+            if eml_hash is None:
+                print(f"  WARN: cannot read {src_eml.name}, left in place")
+                errors += 1
+                continue
 
             sender_folder = rec.get("sender_folder", "unknown")
             dst_dir = quarantine_dir / sender_folder
