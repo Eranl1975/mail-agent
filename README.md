@@ -18,7 +18,7 @@ Secure, local-first desktop email agent.
 | Layer | Technology |
 |-------|-----------|
 | Framework | Tauri v2 |
-| Core | Rust 1.80+ |
+| Core | Rust 1.90+ |
 | Frontend | React 18 + TypeScript 5 |
 | Database | SQLite + SQLCipher (AES-256) |
 | Secrets | OS keychain (keyring crate) |
@@ -40,7 +40,7 @@ Secure, local-first desktop email agent.
 ## Development setup
 
 ### Prerequisites
-- Rust 1.80+ (`rustup`)
+- Rust 1.90+ (`rustup`)
 - Node.js 22+
 - Tauri v2 CLI: `cargo install tauri-cli`
 - Platform dependencies: see [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
