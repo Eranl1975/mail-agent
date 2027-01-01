@@ -21,12 +21,7 @@ jobs:
       - run: cargo install cargo-audit --locked
       - name: cargo audit
         working-directory: src-tauri
-        run: >
-          cargo audit --json
-          --ignore RUSTSEC-2026-0194
-          --ignore RUSTSEC-2026-0195
-          --ignore RUSTSEC-2026-0185
-          > cargo-audit.json || true
+        run: cargo audit --json > cargo-audit.json || true
       - name: Upload report
         uses: actions/upload-artifact@v7
         with:

@@ -123,7 +123,7 @@ If you prefer to install prerequisites yourself, you need:
 1. **Python 3.10+** -- https://www.python.org/downloads/ (Windows: check "Add Python to PATH")
 2. **Git** -- https://git-scm.com/downloads
 3. **Node.js 22+** -- https://nodejs.org/
-4. **Rust 1.80+** -- https://rustup.rs/
+4. **Rust 1.90+** -- https://rustup.rs/
 5. **Windows only:** Strawberry Perl -- https://strawberryperl.com/
 6. **Windows only:** Visual Studio Build Tools 2022 (C++ workload) -- https://visualstudio.microsoft.com/visual-cpp-build-tools/
 7. **Linux only:** System libraries (see `scripts/setup.sh` for the full list per distro)

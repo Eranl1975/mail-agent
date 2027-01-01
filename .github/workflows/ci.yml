@@ -101,13 +101,8 @@ jobs:
         run: cargo install cargo-audit --locked
       - name: Run cargo audit
         working-directory: src-tauri
-        # Fail on confirmed vulnerabilities; ignore known upstream issues
-        # tracked in deny.toml until Tauri upgrades these transitive deps.
-        run: >
-          cargo audit
-          --ignore RUSTSEC-2026-0194
-          --ignore RUSTSEC-2026-0195
-          --ignore RUSTSEC-2026-0185
+        # Fail on confirmed vulnerabilities
+        run: cargo audit
 
   # ── Python cleanup script ─────────────────────────────────────────────────
   python:

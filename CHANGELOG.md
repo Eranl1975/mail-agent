@@ -24,6 +24,10 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Gmail sync reads every page, stores a history cursor, and falls back to a full sync when the cursor expired
 - Messages, removals and the sync cursor are stored in one transaction
 - Long non-ASCII subjects no longer panic in rule matching
+- Connecting to an IMAP server no longer panics while setting up TLS
+
+### Changed
+- Dependencies updated to releases without known vulnerabilities, including SQLCipher 4.20, Tauri 2.13 and lettre 0.11.27. Building now needs Rust 1.90
 
 ---
 

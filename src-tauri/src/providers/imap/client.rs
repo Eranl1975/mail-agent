@@ -77,7 +77,12 @@ impl ImapProvider {
 fn rustls_client_config() -> rustls::ClientConfig {
     let mut root_store = rustls::RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    rustls::ClientConfig::builder()
+    // Name the provider: dependencies enable both ring and aws-lc-rs, so rustls
+    // cannot pick a process-wide default by itself.
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("aws-lc-rs supports the default TLS versions")
         .with_root_certificates(root_store)
         .with_no_client_auth()
 }
@@ -599,6 +604,13 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    /// Both ring and aws-lc-rs are compiled in, which makes rustls panic when
+    /// it has to choose a provider by itself.
+    #[test]
+    fn tls_config_builds_with_several_crypto_providers() {
+        rustls_client_config();
+    }
 
     /// Run `move_uid` against a scripted server; returns the commands it received.
     async fn run_move(capabilities: &str, fail_on: &'static str) -> (AppResult<()>, Vec<String>) {
